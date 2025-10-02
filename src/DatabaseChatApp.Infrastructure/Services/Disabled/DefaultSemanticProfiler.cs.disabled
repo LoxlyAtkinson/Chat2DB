@@ -1,0 +1,725 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using DatabaseChatApp.Core.Models;
+using DatabaseChatApp.Core.Services;
+using Microsoft.Extensions.Logging;
+
+namespace DatabaseChatApp.Infrastructure.Services.Analysis;
+
+public class DefaultSemanticProfiler : ISemanticProfiler
+{
+    private readonly IDatabaseService _databaseService;
+    private readonly ILogger<DefaultSemanticProfiler> _logger;
+
+    // PII detection patterns
+    private static readonly Dictionary<string, Regex> PiiPatterns = new()
+    {
+        { "Email", new Regex(@"^[^@]+@[^@]+\.[^@]+$", RegexOptions.Compiled | RegexOptions.IgnoreCase) },
+        { "Phone", new Regex(@"^\+?[\d\s\-\(\)]{10,}$", RegexOptions.Compiled) },
+        { "SSN", new Regex(@"^\d{3}-?\d{2}-?\d{4}$", RegexOptions.Compiled) },
+        { "CreditCard", new Regex(@"^\d{4}[\s\-]?\d{4}[\s\-]?\d{4}[\s\-]?\d{4}$", RegexOptions.Compiled) },
+        { "ZipCode", new Regex(@"^\d{5}(-\d{4})?$", RegexOptions.Compiled) }
+    };
+
+    // Data type inference patterns
+    private static readonly Dictionary<string, Regex> TypePatterns = new()
+    {
+        { "Date", new Regex(@"^(\d{4}-\d{2}-\d{2}|\d{2}/\d{2}/\d{4}|\d{2}-\d{2}-\d{4})$", RegexOptions.Compiled) },
+        { "Currency", new Regex(@"^\$?\d+(\.\d{2})?$", RegexOptions.Compiled) },
+        { "PersonName", new Regex(@"^[A-Z][a-z]+ [A-Z][a-z]+$", RegexOptions.Compiled) },
+        { "Address", new Regex(@"\d+\s+[A-Za-z\s]+\s+(Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln)", RegexOptions.Compiled | RegexOptions.IgnoreCase) }
+    };
+
+    public DefaultSemanticProfiler(IDatabaseService databaseService, ILogger<DefaultSemanticProfiler> logger)
+    {
+        _databaseService = databaseService ?? throw new ArgumentNullException(nameof(databaseService));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    public async Task<ColumnProfile> ProfileColumnAsync(string connectionString, DatabaseType dbType, string tableName, string columnName, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _logger.LogInformation("Starting column profiling for {Table}.{Column}", tableName, columnName);
+
+            // Sample data from the column (first 10,000 rows)
+            var sampleQuery = BuildSampleQuery(dbType, tableName, columnName, 10000);
+            var sampleData = await _databaseService.ExecuteQueryAsync(connectionString, dbType, sampleQuery, cancellationToken);
+            var values = sampleData.Data.Select(row => row[0]?.ToString()).Where(v => !string.IsNullOrEmpty(v)).ToList();
+
+            // Get total count and null count
+            var countQuery = BuildCountQuery(dbType, tableName, columnName);
+            var countResult = await _databaseService.ExecuteQueryAsync(connectionString, dbType, countQuery, cancellationToken);
+            var totalCount = Convert.ToInt64(countResult.Data[0][0]);
+            var nonNullCount = Convert.ToInt64(countResult.Data[0][1]);
+            var nullPercentage = totalCount > 0 ? (double)(totalCount - nonNullCount) / totalCount * 100 : 0;
+
+            // Analyze unique values
+            var uniqueValues = values.Distinct().Count();
+
+            // Detect data type and patterns
+            var (dataType, isPii, patterns, confidence) = AnalyzeDataPatterns(values);
+
+            // Infer business meaning
+            var businessMeaning = InferBusinessMeaning(columnName, dataType, values);
+
+            // Calculate quality score
+            var qualityScore = CalculateQualityScore(values, nullPercentage, uniqueValues, totalCount);
+
+            // Generate statistics
+            var statistics = GenerateStatistics(values, dataType);
+
+            var profile = new ColumnProfile(
+                ColumnName: columnName,
+                DataType: dataType,
+                IsPII: isPii,
+                UniqueValueCount: uniqueValues,
+                NullPercentage: nullPercentage,
+                CommonPatterns: patterns,
+                SampleValues: values.Take(10).ToList(),
+                BusinessMeaning: businessMeaning,
+                QualityScore: qualityScore,
+                Confidence: confidence,
+                AnalyzedAt: DateTimeOffset.UtcNow,
+                Statistics: statistics
+            );
+
+            _logger.LogInformation("Column profiling completed for {Table}.{Column}", tableName, columnName);
+            return profile;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error profiling column {Table}.{Column}", tableName, columnName);
+            throw;
+        }
+    }
+
+    public async Task<TableProfile> ProfileTableAsync(string connectionString, DatabaseType dbType, string tableName, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _logger.LogInformation("Starting table profiling for {Table}", tableName);
+
+            // Get table schema information
+            var schemaQuery = BuildSchemaQuery(dbType, tableName);
+            var schemaResult = await _databaseService.ExecuteQueryAsync(connectionString, dbType, schemaQuery, cancellationToken);
+
+            var columns = schemaResult.Data.Select(row => row[0]?.ToString()).Where(c => !string.IsNullOrEmpty(c)).ToList();
+
+            // Get row count
+            var rowCountQuery = $"SELECT COUNT(*) FROM {QuoteIdentifier(dbType, tableName)}";
+            var rowCountResult = await _databaseService.ExecuteQueryAsync(connectionString, dbType, rowCountQuery, cancellationToken);
+            var rowCount = Convert.ToInt64(rowCountResult.Data[0][0]);
+
+            // Profile each column
+            var columnProfiles = new List<ColumnProfile>();
+            foreach (var column in columns)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var columnProfile = await ProfileColumnAsync(connectionString, dbType, tableName, column, cancellationToken);
+                columnProfiles.Add(columnProfile);
+            }
+
+            // Detect primary keys and foreign keys
+            var primaryKeys = await DetectPrimaryKeys(connectionString, dbType, tableName, cancellationToken);
+            var foreignKeys = await DetectForeignKeys(connectionString, dbType, tableName, cancellationToken);
+
+            // Infer business purpose
+            var businessPurpose = InferTableBusinessPurpose(tableName, columnProfiles);
+
+            // Get data freshness
+            var dataFreshness = await GetDataFreshness(connectionString, dbType, tableName, cancellationToken);
+
+            // Calculate overall quality score
+            var qualityScore = columnProfiles.Any() ? columnProfiles.Average(c => c.QualityScore) : 0.0;
+
+            // Generate index recommendations
+            var indexRecommendations = GenerateIndexRecommendations(columnProfiles, foreignKeys);
+
+            var profile = new TableProfile(
+                TableName: tableName,
+                RowCount: rowCount,
+                ColumnProfiles: columnProfiles,
+                PrimaryKeyColumns: primaryKeys,
+                ForeignKeyRelationships: foreignKeys,
+                BusinessPurpose: businessPurpose,
+                DataFreshness: dataFreshness,
+                QualityScore: qualityScore,
+                IndexRecommendations: indexRecommendations,
+                AnalyzedAt: DateTimeOffset.UtcNow
+            );
+
+            _logger.LogInformation("Table profiling completed for {Table}", tableName);
+            return profile;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error profiling table {Table}", tableName);
+            throw;
+        }
+    }
+
+    public async Task<DatabaseProfile> ProfileDatabaseAsync(string connectionString, DatabaseType dbType, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _logger.LogInformation("Starting database profiling");
+
+            // Get all tables
+            var tablesQuery = BuildTablesQuery(dbType);
+            var tablesResult = await _databaseService.ExecuteQueryAsync(connectionString, dbType, tablesQuery, cancellationToken);
+            var tableNames = tablesResult.Data.Select(row => row[0]?.ToString()).Where(t => !string.IsNullOrEmpty(t)).ToList();
+
+            // Profile each table
+            var tableProfiles = new List<TableProfile>();
+            foreach (var tableName in tableNames)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var tableProfile = await ProfileTableAsync(connectionString, dbType, tableName, cancellationToken);
+                tableProfiles.Add(tableProfile);
+            }
+
+            // Create database schema for relationship detection
+            var schema = new DatabaseSchema
+            {
+                Tables = tableProfiles.Select(tp => new TableSchema
+                {
+                    Name = tp.TableName,
+                    Columns = tp.ColumnProfiles.Select(cp => new ColumnSchema
+                    {
+                        Name = cp.ColumnName,
+                        DataType = cp.DataType,
+                        IsNullable = cp.NullPercentage > 0
+                    }).ToList()
+                }).ToList()
+            };
+
+            // Detect relationships
+            var relationships = await DetectRelationshipsAsync(schema, connectionString, dbType, cancellationToken);
+
+            // Infer business domain
+            var businessDomain = InferBusinessDomain(tableProfiles);
+
+            // Calculate overall quality score
+            var qualityScore = tableProfiles.Any() ? tableProfiles.Average(t => t.QualityScore) : 0.0;
+
+            // Generate optimization recommendations
+            var optimizations = GenerateOptimizationRecommendations(tableProfiles, relationships);
+
+            // Determine schema complexity
+            var complexity = DetermineSchemaComplexity(tableProfiles, relationships);
+
+            // Calculate totals
+            var totalRows = tableProfiles.Sum(t => t.RowCount);
+            var estimatedSize = EstimateDatabaseSize(tableProfiles);
+
+            var profile = new DatabaseProfile(
+                DatabaseContext: ComputeStableHash(connectionString),
+                TableProfiles: tableProfiles,
+                DetectedRelationships: relationships,
+                BusinessDomain: businessDomain,
+                OverallQualityScore: qualityScore,
+                RecommendedOptimizations: optimizations,
+                SchemaComplexity: complexity,
+                AnalyzedAt: DateTimeOffset.UtcNow,
+                TotalRows: totalRows,
+                EstimatedSize: estimatedSize
+            );
+
+            _logger.LogInformation("Database profiling completed");
+            return profile;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error profiling database");
+            throw;
+        }
+    }
+
+    public async Task<List<DataRelationship>> DetectRelationshipsAsync(DatabaseSchema schema, string connectionString, DatabaseType dbType, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _logger.LogInformation("Starting relationship detection");
+
+            var relationships = new List<DataRelationship>();
+
+            // Detect explicit foreign key relationships
+            foreach (var table in schema.Tables)
+            {
+                var foreignKeys = await DetectForeignKeys(connectionString, dbType, table.Name, cancellationToken);
+                foreach (var fk in foreignKeys)
+                {
+                    relationships.Add(new DataRelationship(
+                        Id: Guid.NewGuid(),
+                        SourceTable: table.Name,
+                        SourceColumn: fk.ColumnName,
+                        TargetTable: fk.ReferencedTableName,
+                        TargetColumn: fk.ReferencedColumnName,
+                        RelationshipType: RelationshipType.ForeignKey,
+                        Confidence: 1.0,
+                        Evidence: new List<string> { "Explicit foreign key constraint" },
+                        BusinessDescription: $"{table.Name} references {fk.ReferencedTableName}",
+                        DetectedAt: DateTimeOffset.UtcNow,
+                        IsConfirmed: true,
+                        Strength: 1.0
+                    ));
+                }
+            }
+
+            // Detect semantic relationships based on naming patterns
+            await DetectSemanticRelationships(schema, relationships, cancellationToken);
+
+            _logger.LogInformation("Relationship detection completed. Found {Count} relationships", relationships.Count);
+            return relationships;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error detecting relationships");
+            throw;
+        }
+    }
+
+    private (string dataType, bool isPii, List<string> patterns, double confidence) AnalyzeDataPatterns(List<string> values)
+    {
+        if (!values.Any()) return ("Unknown", false, new List<string>(), 0.0);
+
+        var patterns = new List<string>();
+        var isPii = false;
+        var dataType = "Text";
+        var confidence = 0.0;
+
+        // Check PII patterns
+        foreach (var (type, regex) in PiiPatterns)
+        {
+            var matches = values.Count(v => regex.IsMatch(v));
+            var matchRate = (double)matches / values.Count;
+            if (matchRate > 0.8)
+            {
+                isPii = true;
+                dataType = type;
+                patterns.Add($"{type} pattern detected");
+                confidence = Math.Max(confidence, matchRate);
+            }
+        }
+
+        // Check data type patterns if not PII
+        if (!isPii)
+        {
+            foreach (var (type, regex) in TypePatterns)
+            {
+                var matches = values.Count(v => regex.IsMatch(v));
+                var matchRate = (double)matches / values.Count;
+                if (matchRate > 0.7)
+                {
+                    dataType = type;
+                    patterns.Add($"{type} pattern detected");
+                    confidence = Math.Max(confidence, matchRate);
+                }
+            }
+        }
+
+        return (dataType, isPii, patterns, confidence);
+    }
+
+    private string InferBusinessMeaning(string columnName, string dataType, List<string> values)
+    {
+        var name = columnName.ToLowerInvariant();
+        
+        if (name.Contains("id") && name.EndsWith("id")) return "Identifier";
+        if (name.Contains("name")) return "Name field";
+        if (name.Contains("email")) return "Email address";
+        if (name.Contains("phone")) return "Phone number";
+        if (name.Contains("address")) return "Address information";
+        if (name.Contains("date") || name.Contains("time")) return "Temporal data";
+        if (name.Contains("price") || name.Contains("amount") || name.Contains("cost")) return "Financial data";
+        if (name.Contains("status")) return "Status indicator";
+        if (name.Contains("type") || name.Contains("category")) return "Classification";
+        
+        return $"Data column ({dataType})";
+    }
+
+    private double CalculateQualityScore(List<string> values, double nullPercentage, int uniqueValues, long totalCount)
+    {
+        var score = 1.0;
+        
+        // Penalty for high null percentage
+        score -= nullPercentage / 100.0 * 0.3;
+        
+        // Penalty for very low cardinality (unless it's meant to be categorical)
+        if (totalCount > 0)
+        {
+            var cardinalityRatio = (double)uniqueValues / totalCount;
+            if (cardinalityRatio < 0.01) score -= 0.2;
+        }
+        
+        // Bonus for consistent patterns
+        if (values.Any())
+        {
+            var avgLength = values.Average(v => v.Length);
+            var lengthVariance = values.Sum(v => Math.Pow(v.Length - avgLength, 2)) / values.Count;
+            if (lengthVariance < 10) score += 0.1;
+        }
+        
+        return Math.Max(0.0, Math.Min(1.0, score));
+    }
+
+    private Dictionary<string, object> GenerateStatistics(List<string> values, string dataType)
+    {
+        var stats = new Dictionary<string, object>
+        {
+            ["SampleSize"] = values.Count,
+            ["AverageLength"] = values.Any() ? values.Average(v => v.Length) : 0,
+            ["MinLength"] = values.Any() ? values.Min(v => v.Length) : 0,
+            ["MaxLength"] = values.Any() ? values.Max(v => v.Length) : 0
+        };
+
+        if (dataType == "Currency" && values.Any())
+        {
+            var numericValues = values.Where(v => decimal.TryParse(v.Replace("$", ""), out _))
+                                     .Select(v => decimal.Parse(v.Replace("$", "")))
+                                     .ToList();
+            if (numericValues.Any())
+            {
+                stats["MinValue"] = numericValues.Min();
+                stats["MaxValue"] = numericValues.Max();
+                stats["AverageValue"] = numericValues.Average();
+            }
+        }
+
+        return stats;
+    }
+
+    private string BuildSchemaQuery(DatabaseType dbType, string tableName)
+    {
+        // Use parameterized queries where possible, but for schema queries we need table names in the query
+        var quotedTableName = QuoteIdentifier(dbType, tableName);
+        
+        return dbType switch
+        {
+            DatabaseType.SQLite => $"PRAGMA table_info({quotedTableName})",
+            DatabaseType.SqlServer => $"SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = '{tableName.Replace("'", "''")}'",
+            DatabaseType.PostgreSql => $"SELECT column_name FROM information_schema.columns WHERE table_name = '{tableName.Replace("'", "''")}'",
+            DatabaseType.MySql => $"SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = '{tableName.Replace("'", "''")}'",
+            _ => $"SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = '{tableName.Replace("'", "''")}'"
+        };
+    }
+
+    private string BuildTablesQuery(DatabaseType dbType)
+    {
+        return dbType switch
+        {
+            DatabaseType.SQLite => "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+            DatabaseType.SqlServer => "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE'",
+            DatabaseType.PostgreSql => "SELECT tablename FROM pg_tables WHERE schemaname = 'public'",
+            DatabaseType.MySql => "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE()",
+            _ => "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE'"
+        };
+    }
+
+    private async Task<List<string>> DetectPrimaryKeys(string connectionString, DatabaseType dbType, string tableName, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var query = dbType switch
+            {
+                DatabaseType.SQLite => $"PRAGMA table_info('{tableName.Replace("'", "''")}')",
+                DatabaseType.SqlServer => $"SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE WHERE TABLE_NAME = '{tableName.Replace("'", "''")}' AND CONSTRAINT_NAME LIKE 'PK%'",
+                _ => $"SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE WHERE TABLE_NAME = '{tableName.Replace("'", "''")}' AND CONSTRAINT_NAME LIKE 'PK%'"
+            };
+
+            var result = await _databaseService.ExecuteQueryAsync(connectionString, dbType, query, cancellationToken);
+            
+            if (dbType == DatabaseType.SQLite)
+            {
+                return result.Data.Where(row => Convert.ToInt32(row[5]) == 1).Select(row => row[1]?.ToString()).Where(s => !string.IsNullOrEmpty(s)).ToList();
+            }
+            
+            return result.Data.Select(row => row[0]?.ToString()).Where(s => !string.IsNullOrEmpty(s)).ToList();
+        }
+        catch
+        {
+            return new List<string>();
+        }
+    }
+
+    private async Task<List<ForeignKeyRelationship>> DetectForeignKeys(string connectionString, DatabaseType dbType, string tableName, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var query = dbType switch
+            {
+                DatabaseType.SQLite => $"PRAGMA foreign_key_list({QuoteIdentifier(dbType, tableName)})",
+                DatabaseType.SqlServer => $@"
+                    SELECT 
+                        c.name AS COLUMN_NAME,
+                        rt.name AS REFERENCED_TABLE_NAME,
+                        rc.name AS REFERENCED_COLUMN_NAME
+                    FROM sys.foreign_keys fk
+                    INNER JOIN sys.foreign_key_columns fkc ON fk.object_id = fkc.constraint_object_id
+                    INNER JOIN sys.tables t ON fk.parent_object_id = t.object_id
+                    INNER JOIN sys.columns c ON fkc.parent_object_id = c.object_id AND fkc.parent_column_id = c.column_id
+                    INNER JOIN sys.tables rt ON fkc.referenced_object_id = rt.object_id
+                    INNER JOIN sys.columns rc ON fkc.referenced_object_id = rc.object_id AND fkc.referenced_column_id = rc.column_id
+                    WHERE t.name = '{tableName.Replace("'", "''")}'",
+                DatabaseType.PostgreSql => $@"
+                    SELECT 
+                        kcu.column_name,
+                        ccu.table_name AS referenced_table_name,
+                        ccu.column_name AS referenced_column_name
+                    FROM information_schema.key_column_usage kcu
+                    INNER JOIN information_schema.constraint_column_usage ccu 
+                        ON kcu.constraint_name = ccu.constraint_name
+                    INNER JOIN information_schema.table_constraints tc 
+                        ON kcu.constraint_name = tc.constraint_name
+                    WHERE tc.constraint_type = 'FOREIGN KEY' 
+                        AND kcu.table_name = '{tableName.Replace("'", "''")}'",
+                DatabaseType.MySql => $@"
+                    SELECT 
+                        kcu.COLUMN_NAME,
+                        kcu.REFERENCED_TABLE_NAME,
+                        kcu.REFERENCED_COLUMN_NAME
+                    FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu
+                    WHERE kcu.TABLE_NAME = '{tableName.Replace("'", "''")}' 
+                        AND kcu.REFERENCED_TABLE_NAME IS NOT NULL",
+                _ => $@"
+                    SELECT 
+                        kcu.COLUMN_NAME,
+                        kcu.REFERENCED_TABLE_NAME,
+                        kcu.REFERENCED_COLUMN_NAME
+                    FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu
+                    WHERE kcu.TABLE_NAME = '{tableName.Replace("'", "''")}' 
+                        AND kcu.REFERENCED_TABLE_NAME IS NOT NULL"
+            };
+
+            var result = await _databaseService.ExecuteQueryAsync(connectionString, dbType, query, cancellationToken);
+            
+            return result.Data.Select(row => new ForeignKeyRelationship
+            {
+                ColumnName = row[dbType == DatabaseType.SQLite ? 3 : 0]?.ToString() ?? "",
+                ReferencedTableName = row[dbType == DatabaseType.SQLite ? 2 : 1]?.ToString() ?? "",
+                ReferencedColumnName = row[dbType == DatabaseType.SQLite ? 4 : 2]?.ToString() ?? ""
+            }).ToList();
+        }
+        catch
+        {
+            return new List<ForeignKeyRelationship>();
+        }
+    }
+
+    private string InferTableBusinessPurpose(string tableName, List<ColumnProfile> columns)
+    {
+        var name = tableName.ToLowerInvariant();
+        
+        if (name.Contains("user") || name.Contains("customer") || name.Contains("person")) return "User/Customer data";
+        if (name.Contains("order") || name.Contains("sale") || name.Contains("transaction")) return "Transaction data";
+        if (name.Contains("product") || name.Contains("item") || name.Contains("inventory")) return "Product catalog";
+        if (name.Contains("log") || name.Contains("audit") || name.Contains("history")) return "Audit/Log data";
+        if (name.Contains("config") || name.Contains("setting") || name.Contains("parameter")) return "Configuration data";
+        if (columns.Any(c => c.IsPII)) return "Contains personal information";
+        
+        return "Business data table";
+    }
+
+    private async Task<DateTimeOffset> GetDataFreshness(string connectionString, DatabaseType dbType, string tableName, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Look for timestamp columns
+            var timestampQuery = $"SELECT MAX(created_at) FROM {QuoteIdentifier(dbType, tableName)}";
+            try
+            {
+                var result = await _databaseService.ExecuteQueryAsync(connectionString, dbType, timestampQuery, cancellationToken);
+                if (result.Data.Any() && result.Data[0][0] != null)
+                {
+                    return DateTimeOffset.Parse(result.Data[0][0].ToString());
+                }
+            }
+            catch { }
+
+            // Fallback to table modification time if available
+            return DateTimeOffset.UtcNow.AddDays(-30); // Default to 30 days ago
+        }
+        catch
+        {
+            return DateTimeOffset.UtcNow.AddDays(-30);
+        }
+    }
+
+    private List<string> GenerateIndexRecommendations(List<ColumnProfile> columns, List<ForeignKeyRelationship> foreignKeys)
+    {
+        var recommendations = new List<string>();
+        
+        // Recommend indexes for foreign key columns
+        foreach (var fk in foreignKeys)
+        {
+            recommendations.Add($"Consider index on {fk.ColumnName} (foreign key)");
+        }
+        
+        // Recommend indexes for high-cardinality columns
+        foreach (var column in columns.Where(c => c.UniqueValueCount > 1000 && c.NullPercentage < 10))
+        {
+            recommendations.Add($"Consider index on {column.ColumnName} (high cardinality, low nulls)");
+        }
+        
+        return recommendations;
+    }
+
+    private string InferBusinessDomain(List<TableProfile> tables)
+    {
+        var tableNames = tables.Select(t => t.TableName.ToLowerInvariant()).ToList();
+        
+        if (tableNames.Any(n => n.Contains("customer") || n.Contains("contact") || n.Contains("lead")))
+            return "CRM (Customer Relationship Management)";
+        if (tableNames.Any(n => n.Contains("order") || n.Contains("invoice") || n.Contains("payment")))
+            return "E-commerce/Sales";
+        if (tableNames.Any(n => n.Contains("employee") || n.Contains("hr") || n.Contains("payroll")))
+            return "HR (Human Resources)";
+        if (tableNames.Any(n => n.Contains("inventory") || n.Contains("warehouse") || n.Contains("stock")))
+            return "Inventory Management";
+        if (tableNames.Any(n => n.Contains("account") || n.Contains("transaction") || n.Contains("ledger")))
+            return "Financial/Accounting";
+            
+        return "General Business Application";
+    }
+
+    private List<string> GenerateOptimizationRecommendations(List<TableProfile> tables, List<DataRelationship> relationships)
+    {
+        var recommendations = new List<string>();
+        
+        // Large table recommendations
+        var largeTables = tables.Where(t => t.RowCount > 100000).ToList();
+        foreach (var table in largeTables)
+        {
+            recommendations.Add($"Consider partitioning large table {table.TableName} ({table.RowCount:N0} rows)");
+        }
+        
+        // Quality recommendations
+        var lowQualityTables = tables.Where(t => t.QualityScore < 0.7).ToList();
+        foreach (var table in lowQualityTables)
+        {
+            recommendations.Add($"Improve data quality in {table.TableName} (score: {table.QualityScore:F2})");
+        }
+        
+        // Relationship recommendations
+        if (relationships.Count(r => r.RelationshipType == RelationshipType.ForeignKey) < relationships.Count * 0.5)
+        {
+            recommendations.Add("Consider adding formal foreign key constraints for better data integrity");
+        }
+        
+        return recommendations;
+    }
+
+    private SchemaComplexity DetermineSchemaComplexity(List<TableProfile> tables, List<DataRelationship> relationships)
+    {
+        var tableCount = tables.Count;
+        var relationshipCount = relationships.Count;
+        var avgColumnsPerTable = tables.Any() ? tables.Average(t => t.ColumnProfiles.Count) : 0;
+        
+        if (tableCount <= 5 && relationshipCount <= 3 && avgColumnsPerTable <= 10)
+            return SchemaComplexity.Simple;
+        if (tableCount <= 20 && relationshipCount <= 15 && avgColumnsPerTable <= 20)
+            return SchemaComplexity.Moderate;
+        
+        return SchemaComplexity.Complex;
+    }
+
+    private long EstimateDatabaseSize(List<TableProfile> tables)
+    {
+        // Simple estimation based on row counts and average row size
+        return tables.Sum(t => t.RowCount * t.ColumnProfiles.Count * 50); // Rough estimate: 50 bytes per column
+    }
+
+    private async Task DetectSemanticRelationships(DatabaseSchema schema, List<DataRelationship> relationships, CancellationToken cancellationToken)
+    {
+        // Detect relationships based on naming patterns
+        foreach (var sourceTable in schema.Tables)
+        {
+            foreach (var sourceColumn in sourceTable.Columns)
+            {
+                if (sourceColumn.Name.EndsWith("_id") || sourceColumn.Name.EndsWith("Id"))
+                {
+                    var referencedTableName = sourceColumn.Name.Replace("_id", "").Replace("Id", "");
+                    var targetTable = schema.Tables.FirstOrDefault(t => 
+                        t.Name.Equals(referencedTableName, StringComparison.OrdinalIgnoreCase) ||
+                        t.Name.Equals(referencedTableName + "s", StringComparison.OrdinalIgnoreCase));
+                    
+                    if (targetTable != null)
+                    {
+                        var targetColumn = targetTable.Columns.FirstOrDefault(c => 
+                            c.Name.Equals("id", StringComparison.OrdinalIgnoreCase) ||
+                            c.Name.Equals(targetTable.Name + "_id", StringComparison.OrdinalIgnoreCase));
+                        
+                        if (targetColumn != null && !relationships.Any(r => 
+                            r.SourceTable == sourceTable.Name && r.SourceColumn == sourceColumn.Name &&
+                            r.TargetTable == targetTable.Name && r.TargetColumn == targetColumn.Name))
+                        {
+                            relationships.Add(new DataRelationship(
+                                Id: Guid.NewGuid(),
+                                SourceTable: sourceTable.Name,
+                                SourceColumn: sourceColumn.Name,
+                                TargetTable: targetTable.Name,
+                                TargetColumn: targetColumn.Name,
+                                RelationshipType: RelationshipType.Semantic,
+                                Confidence: 0.8,
+                                Evidence: new List<string> { "Naming pattern suggests foreign key relationship" },
+                                BusinessDescription: $"{sourceTable.Name} likely references {targetTable.Name}",
+                                DetectedAt: DateTimeOffset.UtcNow,
+                                IsConfirmed: false,
+                                Strength: 0.8
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private string QuoteIdentifier(DatabaseType dbType, string identifier)
+    {
+        return dbType switch
+        {
+            DatabaseType.SqlServer => $"[{identifier.Replace("]", "]]")}]",
+            DatabaseType.MySql => $"`{identifier.Replace("`", "``")}`",
+            DatabaseType.PostgreSql => $"\"{identifier.Replace("\"", "\"\"")}\"",
+            DatabaseType.SQLite => $"[{identifier.Replace("]", "]]")}]",
+            _ => $"[{identifier.Replace("]", "]]")}]"
+        };
+    }
+
+    private string BuildSampleQuery(DatabaseType dbType, string tableName, string columnName, int limit)
+    {
+        var quotedTable = QuoteIdentifier(dbType, tableName);
+        var quotedColumn = QuoteIdentifier(dbType, columnName);
+
+        return dbType switch
+        {
+            DatabaseType.SqlServer => $"SELECT TOP {limit} {quotedColumn} FROM {quotedTable} WHERE {quotedColumn} IS NOT NULL",
+            DatabaseType.MySql => $"SELECT {quotedColumn} FROM {quotedTable} WHERE {quotedColumn} IS NOT NULL LIMIT {limit}",
+            DatabaseType.PostgreSql => $"SELECT {quotedColumn} FROM {quotedTable} WHERE {quotedColumn} IS NOT NULL LIMIT {limit}",
+            DatabaseType.SQLite => $"SELECT {quotedColumn} FROM {quotedTable} WHERE {quotedColumn} IS NOT NULL LIMIT {limit}",
+            _ => $"SELECT {quotedColumn} FROM {quotedTable} WHERE {quotedColumn} IS NOT NULL LIMIT {limit}"
+        };
+    }
+
+    private string BuildCountQuery(DatabaseType dbType, string tableName, string columnName)
+    {
+        var quotedTable = QuoteIdentifier(dbType, tableName);
+        var quotedColumn = QuoteIdentifier(dbType, columnName);
+
+        return $"SELECT COUNT(*) as Total, COUNT({quotedColumn}) as NonNull FROM {quotedTable}";
+    }
+
+    private static string ComputeStableHash(string input)
+    {
+        using var sha256 = SHA256.Create();
+        var hashBytes = sha256.ComputeHash(Encoding.UTF8.GetBytes(input));
+        return Convert.ToHexString(hashBytes);
+    }
+}

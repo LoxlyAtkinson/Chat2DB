@@ -1,0 +1,4 @@
+{
+  "Message": "What tables exist in the database?",
+  "ConnectionString": "Server=(localdb)\\MSSQLLocalDB;Database=ChatDbDev;Trusted_Connection=True;"
+}

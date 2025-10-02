@@ -1,0 +1,125 @@
+{
+  "consoleErrors": [
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "timestamp": "2025-09-30T11:53:22.654Z"
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "timestamp": "2025-09-30T11:53:22.672Z"
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "timestamp": "2025-09-30T11:53:22.672Z"
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "timestamp": "2025-09-30T11:53:22.696Z"
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "timestamp": "2025-09-30T11:53:28.437Z"
+    }
+  ],
+  "networkErrors": [
+    {
+      "url": "http://localhost:5174/api/ollama/health",
+      "status": 404,
+      "statusText": "Not Found",
+      "timestamp": "2025-09-30T11:53:22.696Z"
+    },
+    {
+      "url": "http://localhost:5174/api/ollama/start",
+      "status": 404,
+      "statusText": "Not Found",
+      "timestamp": "2025-09-30T11:53:28.437Z"
+    }
+  ],
+  "apiCalls": [
+    {
+      "method": "GET",
+      "url": "http://localhost:5174/src/api/data-sources.ts",
+      "timestamp": "2025-09-30T11:53:22.318Z"
+    },
+    {
+      "method": "GET",
+      "url": "http://localhost:5174/src/api/chat.ts",
+      "timestamp": "2025-09-30T11:53:22.327Z"
+    },
+    {
+      "method": "GET",
+      "url": "http://localhost:5174/src/api/database.ts",
+      "timestamp": "2025-09-30T11:53:22.328Z"
+    },
+    {
+      "method": "GET",
+      "url": "http://localhost:5174/src/api/settings.ts",
+      "timestamp": "2025-09-30T11:53:22.328Z"
+    },
+    {
+      "method": "GET",
+      "url": "http://localhost:5174/src/api/health.ts",
+      "timestamp": "2025-09-30T11:53:22.328Z"
+    },
+    {
+      "method": "GET",
+      "url": "http://localhost:5174/src/api/knowledge.ts",
+      "timestamp": "2025-09-30T11:53:22.375Z"
+    },
+    {
+      "method": "GET",
+      "url": "http://localhost:5174/src/api/client.ts",
+      "timestamp": "2025-09-30T11:53:22.379Z"
+    },
+    {
+      "method": "GET",
+      "url": "http://localhost:5174/api/Database/info",
+      "timestamp": "2025-09-30T11:53:22.670Z"
+    },
+    {
+      "method": "GET",
+      "url": "http://localhost:5174/api/health",
+      "timestamp": "2025-09-30T11:53:22.671Z"
+    },
+    {
+      "method": "GET",
+      "url": "http://localhost:5174/api/database/info",
+      "timestamp": "2025-09-30T11:53:22.671Z"
+    },
+    {
+      "method": "GET",
+      "url": "http://localhost:5174/api/ollama/health",
+      "timestamp": "2025-09-30T11:53:22.672Z"
+    },
+    {
+      "method": "GET",
+      "url": "http://localhost:5174/api/Settings/ai-providers",
+      "timestamp": "2025-09-30T11:53:22.672Z"
+    },
+    {
+      "method": "GET",
+      "url": "http://localhost:5174/api/health/ollama",
+      "timestamp": "2025-09-30T11:53:22.672Z"
+    },
+    {
+      "method": "POST",
+      "url": "http://localhost:5174/api/Database/sample-queries/run",
+      "timestamp": "2025-09-30T11:53:22.672Z"
+    },
+    {
+      "method": "POST",
+      "url": "http://localhost:5174/api/ollama/start",
+      "timestamp": "2025-09-30T11:53:28.428Z"
+    }
+  ],
+  "summary": {
+    "totalConsoleErrors": 5,
+    "totalNetworkErrors": 2,
+    "totalApiCalls": 15
+  }
+}

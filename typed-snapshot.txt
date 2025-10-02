@@ -1,0 +1,90 @@
+### Page state
+- Page URL: http://host.docker.internal:5176/chat
+- Page Title: Database Chat App
+- Page Snapshot:
+```yaml
+- generic [ref=e3]:
+  - link "Skip to content" [ref=e4] [cursor=pointer]:
+    - /url: "#main"
+  - generic [ref=e5]:
+    - complementary "Primary navigation" [ref=e6]:
+      - generic [ref=e8]:
+        - heading "Database Chat" [level=1] [ref=e9]
+        - paragraph [ref=e10]: Explore • Connect • Analyse
+      - navigation [ref=e11]:
+        - link "Chat" [ref=e12] [cursor=pointer]:
+          - /url: /chat
+          - img [ref=e13]
+          - text: Chat
+        - link "Data Sources" [ref=e15] [cursor=pointer]:
+          - /url: /data-sources
+          - img [ref=e16]
+          - text: Data Sources
+        - link "Settings" [ref=e20] [cursor=pointer]:
+          - /url: /settings
+          - img [ref=e21]
+          - text: Settings
+    - main [ref=e24]:
+      - generic [ref=e27]:
+        - heading "Insight workspace" [level=2] [ref=e28]
+        - paragraph [ref=e29]: Connect databases. Ask questions. Ship insights faster.
+      - generic [ref=e31]:
+        - generic [ref=e32]:
+          - generic [ref=e33]:
+            - generic [ref=e34]:
+              - heading "Active connection" [level=2] [ref=e35]
+              - paragraph [ref=e36]: "Current provider: SqlServer"
+            - generic [ref=e37]:
+              - button "Show sample" [ref=e38] [cursor=pointer]
+              - button "Reset to default connection string" [ref=e39] [cursor=pointer]: Reset
+          - generic [ref=e40]:
+            - generic [ref=e42]:
+              - generic [ref=e43]: Database provider
+              - combobox "Database provider" [ref=e44]:
+                - option "??? SQL Server" [selected]
+                - option "?? PostgreSQL"
+                - option "?? MySQL"
+                - option "?? DBISAM"
+            - generic [ref=e45]:
+              - generic [ref=e46]:
+                - generic [ref=e47]: Connection string
+                - textbox "Connection string" [ref=e48]:
+                  - /placeholder: Paste or compose the connection string for your database
+                  - text: Server=(localdb)\MSSQLLocalDB;Database=ChatDbDev;Trusted_Connection=True;MultipleActiveResultSets=true
+              - button "Test connection" [ref=e50] [cursor=pointer]
+          - generic [ref=e51]:
+            - paragraph [ref=e52]: Tips
+            - list [ref=e53]:
+              - listitem [ref=e54]: Save verified connection strings in settings so your team connects consistently.
+              - listitem [ref=e55]: Mask passwords before sharing with stakeholders or storing in version control.
+        - generic [ref=e56]:
+          - generic [ref=e58]:
+            - heading "Conversation" [level=2] [ref=e59]
+            - generic [ref=e60]:
+              - paragraph [ref=e61]: Connected to ChatDbDev via SqlServer.
+              - button "Service alerts" [ref=e62] [cursor=pointer]:
+                - img [ref=e63]
+                - generic [ref=e65]: Service alerts
+          - generic [ref=e71]:
+            - generic [ref=e72]: ðŸ’¬
+            - heading "Ready to explore your data?" [level=3] [ref=e73]
+            - paragraph [ref=e74]: Ask questions about your database in natural language. I can help you query data, analyze patterns, and generate insights.
+            - generic [ref=e75]:
+              - generic [ref=e76]: "Example queries:"
+              - button "\"Show me all the tables in my database\"" [ref=e77] [cursor=pointer]
+              - button "\"What are the most recent records?\"" [ref=e78] [cursor=pointer]
+              - button "\"How many users do I have?\"" [ref=e79] [cursor=pointer]
+          - generic [ref=e80]:
+            - generic [ref=e81]:
+              - generic [ref=e82]: ðŸ’¡
+              - generic [ref=e83]: "Try asking: \"Show me my tables\", \"Count users\", or \"Find recent activity\""
+            - generic [ref=e84]:
+              - generic [ref=e85]:
+                - textbox "Ask a question about your database..." [active] [ref=e86]: SHOW TABLES
+                - button "âœ•" [ref=e93] [cursor=pointer]
+              - 'button "Send âŽ" [ref=e87] [cursor=pointer]':
+                - generic [ref=e88]:
+                  - generic [ref=e89]: Send
+                  - generic [ref=e90]: "â\x8fŽ"
+            - generic [ref=e92]: Press Enter to send â€¢ Shift+Enter for new line
+```

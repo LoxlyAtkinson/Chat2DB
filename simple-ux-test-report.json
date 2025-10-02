@@ -1,0 +1,92 @@
+{
+  "testDate": "2025-09-25T05:09:28.386Z",
+  "summary": {
+    "totalTests": 10,
+    "passed": 3,
+    "failed": 5,
+    "warnings": 2,
+    "successRate": "30.0%"
+  },
+  "results": [
+    {
+      "phase": "Phase 1",
+      "test": "Landing Page Purpose Clarity",
+      "status": "FAIL",
+      "details": "Title: \"Database Chat App\" | Database context: false | Chat context: false | Query context: false",
+      "screenshot": "ux-test-01-01-landing-page-first-impression.png",
+      "timestamp": "2025-09-25T05:09:17.438Z"
+    },
+    {
+      "phase": "Phase 1",
+      "test": "Navigation Elements Discovery",
+      "status": "PASS",
+      "details": "Found 51 interactive elements: [/Users/loxly/Desktop/Projects/Loxly - Personal Projects/Chat2DB/src/DatabaseChatApp.Web/src/components/ConnectionPanel.tsx:133:14, C:\\Users\\loxly\\Desktop\\Projects\\Loxly - Personal Projects\\Chat2DB\\src\\DatabaseChatApp.Web\\node_modules\\@babel\\parser\\lib\\index.js:367:19, C:\\Users\\loxly\\Desktop\\Projects\\Loxly - Personal Projects\\Chat2DB\\src\\DatabaseChatApp.Web\\node_modules\\@babel\\parser\\lib\\index.js:6630:19, C:\\Users\\loxly\\Desktop\\Projects\\Loxly - Personal Projects\\Chat2DB\\src\\DatabaseChatApp.Web\\node_modules\\@babel\\parser\\lib\\index.js:4481:20, C:\\Users\\loxly\\Desktop\\Projects\\Loxly - Personal Projects\\Chat2DB\\src\\DatabaseChatApp.Web\\node_modules\\@babel\\parser\\lib\\index.js:4807:12, C:\\Users\\loxly\\Desktop\\Projects\\Loxly - Personal Projects\\Chat2DB\\src\\DatabaseChatApp.Web\\node_modules\\@babel\\parser\\lib\\index.js:10009:11, C:\\Users\\loxly\\Desktop\\Projects\\Loxly - Personal Projects\\Chat2DB\\src\\DatabaseChatApp.Web\\node_modules\\@babel\\parser\\lib\\index.js:5813:10, C:\\Users\\loxly\\Desktop\\Projects\\Loxly - Personal Projects\\Chat2DB\\src\\DatabaseChatApp.Web\\node_modules\\@babel\\parser\\lib\\index.js:5723:10, C:\\Users\\loxly\\Desktop\\Projects\\Loxly - Personal Projects\\Chat2DB\\src\\DatabaseChatApp.Web\\node_modules\\@babel\\parser\\lib\\index.js:5727:12, C:\\Users\\loxly\\Desktop\\Projects\\Loxly - Personal Projects\\Chat2DB\\src\\DatabaseChatApp.Web\\node_modules\\@babel\\parser\\lib\\index.js:6929:15...]",
+      "screenshot": null,
+      "timestamp": "2025-09-25T05:09:17.592Z"
+    },
+    {
+      "phase": "Phase 1",
+      "test": "Navigate to Chat",
+      "status": "PASS",
+      "details": "Successfully navigated to chat section",
+      "screenshot": "ux-test-02-02-chat-section.png",
+      "timestamp": "2025-09-25T05:09:19.207Z"
+    },
+    {
+      "phase": "Phase 1",
+      "test": "Navigate to Data Sources",
+      "status": "PASS",
+      "details": "Successfully navigated to data section",
+      "screenshot": "ux-test-03-03-data-section.png",
+      "timestamp": "2025-09-25T05:09:20.838Z"
+    },
+    {
+      "phase": "Phase 2",
+      "test": "Database Scanning Feature",
+      "status": "FAIL",
+      "details": "Could not find scan/browse/add buttons",
+      "screenshot": "ux-test-04-05-data-sources-page.png",
+      "timestamp": "2025-09-25T05:09:23.496Z"
+    },
+    {
+      "phase": "Phase 2",
+      "test": "Database Detection",
+      "status": "FAIL",
+      "details": "Database references found in content: false",
+      "screenshot": "ux-test-05-07-database-listing.png",
+      "timestamp": "2025-09-25T05:09:25.614Z"
+    },
+    {
+      "phase": "Phase 3",
+      "test": "Chat Input Discovery",
+      "status": "FAIL",
+      "details": "Could not find chat input field",
+      "screenshot": "ux-test-06-08-chat-page.png",
+      "timestamp": "2025-09-25T05:09:28.279Z"
+    },
+    {
+      "phase": "Analysis",
+      "test": "Loading Feedback",
+      "status": "WARN",
+      "details": "Loading indicators present: false",
+      "screenshot": null,
+      "timestamp": "2025-09-25T05:09:28.386Z"
+    },
+    {
+      "phase": "Analysis",
+      "test": "Error Handling",
+      "status": "WARN",
+      "details": "Error handling visible: false",
+      "screenshot": null,
+      "timestamp": "2025-09-25T05:09:28.386Z"
+    },
+    {
+      "phase": "Analysis",
+      "test": "User Guidance",
+      "status": "FAIL",
+      "details": "User guidance available: false",
+      "screenshot": "ux-test-07-12-final-state.png",
+      "timestamp": "2025-09-25T05:09:28.386Z"
+    }
+  ]
+}

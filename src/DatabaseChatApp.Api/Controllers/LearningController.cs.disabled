@@ -1,0 +1,626 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
+using System.Threading;
+using System.Threading.Tasks;
+using DatabaseChatApp.Core.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
+
+namespace DatabaseChatApp.Api.Controllers;
+
+/// <summary>
+/// Controller for learning mode operations including knowledge graph management and schema teaching
+/// </summary>
+[ApiController]
+[Route("api/[controller]")]
+[Authorize(Roles = "Admin,Teacher")] // Require admin or teacher role for learning operations
+public class LearningController : ControllerBase
+{
+    private readonly IKnowledgeGraphService _knowledgeGraphService;
+    private readonly IMemoryService _memoryService;
+    private readonly IVectorStore _vectorStore;
+    private readonly ILogger<LearningController> _logger;
+
+    public LearningController(
+        IKnowledgeGraphService knowledgeGraphService,
+        IMemoryService memoryService,
+        IVectorStore vectorStore,
+        ILogger<LearningController> logger)
+    {
+        _knowledgeGraphService = knowledgeGraphService ?? throw new ArgumentNullException(nameof(knowledgeGraphService));
+        _memoryService = memoryService ?? throw new ArgumentNullException(nameof(memoryService));
+        _vectorStore = vectorStore ?? throw new ArgumentNullException(nameof(vectorStore));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <summary>
+    /// Get graph visualization data for a specific database context
+    /// </summary>
+    [HttpGet("graph/visualization/{databaseContext}")]
+    public async Task<IActionResult> GetGraphVisualization(
+        string databaseContext,
+        [FromQuery] int maxNodes = 100,
+        [FromQuery] string? relationshipTypes = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            _logger.LogInformation("Fetching graph visualization for database context: {DatabaseContext}", databaseContext);
+
+            var graphData = await _knowledgeGraphService.GetGraphVisualizationAsync(
+                databaseContext,
+                maxNodes,
+                relationshipTypes?.Split(','),
+                cancellationToken);
+
+            dynamic data = graphData;
+            return Ok(new GraphVisualizationResponse
+            {
+                DatabaseContext = databaseContext,
+                Nodes = data.Nodes,
+                Edges = data.Edges,
+                LayoutHints = data.LayoutHints,
+                TotalNodes = data.TotalNodes,
+                TotalRelationships = data.TotalRelationships
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to get graph visualization for context: {DatabaseContext}", databaseContext);
+            return StatusCode(500, new { message = "Failed to retrieve graph visualization", error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Explore neighborhood of a specific node with configurable depth
+    /// </summary>
+    [HttpGet("graph/neighborhood/{nodeId}")]
+    public async Task<IActionResult> GetNodeNeighborhood(
+        string nodeId,
+        [FromQuery] int depth = 2,
+        [FromQuery] string? relationshipTypes = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            _logger.LogInformation("Exploring neighborhood for node: {NodeId} with depth: {Depth}", nodeId, depth);
+
+            var neighborhood = await _knowledgeGraphService.GetNodeNeighborhoodAsync(
+                nodeId,
+                depth,
+                relationshipTypes?.Split(','),
+                cancellationToken);
+
+            dynamic data = neighborhood;
+            return Ok(new NodeNeighborhoodResponse
+            {
+                CenterNodeId = nodeId,
+                Depth = depth,
+                Nodes = data.Nodes,
+                Relationships = data.Relationships,
+                TotalConnections = data.TotalConnections
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to get neighborhood for node: {NodeId}", nodeId);
+            return StatusCode(500, new { message = "Failed to retrieve node neighborhood", error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Create or update user-defined relationships
+    /// </summary>
+    [HttpPost("relationships")]
+    public async Task<IActionResult> CreateRelationship(
+        [FromBody] RelationshipCreateRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (!ModelState.IsValid)
+            {
+                return BadRequest(ModelState);
+            }
+
+            _logger.LogInformation("Creating relationship from {SourceId} to {TargetId} of type {Type}", 
+                request.SourceNodeId, request.TargetNodeId, request.RelationshipType);
+
+            var relationship = await _knowledgeGraphService.CreateRelationshipAsync(
+                request.SourceNodeId,
+                request.TargetNodeId,
+                request.RelationshipType,
+                request.Properties ?? new Dictionary<string, object>(),
+                cancellationToken);
+
+            // Store in vector store for semantic search
+            if (!string.IsNullOrWhiteSpace(request.BusinessDescription))
+            {
+                var metadata = new Dictionary<string, object>
+                {
+                    ["type"] = "relationship",
+                    ["source"] = request.SourceNodeId,
+                    ["target"] = request.TargetNodeId,
+                    ["relationship_type"] = request.RelationshipType,
+                    ["confidence"] = request.ConfidenceScore,
+                    ["created_at"] = DateTimeOffset.UtcNow.ToString("O")
+                };
+
+                await _vectorStore.StoreEmbeddingAsync(
+                    $"relationship_{relationship.Id}",
+                    await _memoryService.GenerateEmbeddingAsync(request.BusinessDescription, cancellationToken),
+                    metadata,
+                    cancellationToken);
+            }
+
+            return Ok(new RelationshipResponse
+            {
+                Id = relationship.Id,
+                SourceNodeId = relationship.SourceNodeId,
+                TargetNodeId = relationship.TargetNodeId,
+                Type = relationship.Type,
+                Properties = relationship.Properties,
+                ConfidenceScore = request.ConfidenceScore,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to create relationship");
+            return StatusCode(500, new { message = "Failed to create relationship", error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Confirm a detected relationship as valid
+    /// </summary>
+    [HttpPut("relationships/{id}/confirm")]
+    public async Task<IActionResult> ConfirmRelationship(
+        string id,
+        [FromBody] RelationshipConfirmRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            _logger.LogInformation("Confirming relationship: {RelationshipId}", id);
+
+            await _knowledgeGraphService.ConfirmRelationshipAsync(id, request.ConfidenceScore, cancellationToken);
+
+            // Update vector store with confirmation
+            var metadata = new Dictionary<string, object>
+            {
+                ["confirmed"] = true,
+                ["confirmed_by"] = User.Identity?.Name ?? "unknown",
+                ["confirmed_at"] = DateTimeOffset.UtcNow.ToString("O"),
+                ["confidence"] = request.ConfidenceScore
+            };
+
+            await _vectorStore.UpdateMetadataAsync($"relationship_{id}", metadata, cancellationToken);
+
+            return Ok(new { message = "Relationship confirmed successfully", id, confirmedAt = DateTimeOffset.UtcNow });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to confirm relationship: {RelationshipId}", id);
+            return StatusCode(500, new { message = "Failed to confirm relationship", error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Update business context and schema knowledge
+    /// </summary>
+    [HttpPost("schema-knowledge")]
+    public async Task<IActionResult> UpdateSchemaKnowledge(
+        [FromBody] SchemaKnowledgeUpdateRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (!ModelState.IsValid)
+            {
+                return BadRequest(ModelState);
+            }
+
+            _logger.LogInformation("Updating schema knowledge for table: {TableName}", request.TableName);
+
+            // Store in memory service for persistence
+            await _memoryService.UpdateSchemaKnowledgeAsync(
+                request.DatabaseContext,
+                request.TableName,
+                request.BusinessDescription,
+                request.ColumnDescriptions,
+                request.BusinessRules,
+                cancellationToken);
+
+            return Ok(new { 
+                message = "Schema knowledge updated successfully", 
+                table = request.TableName,
+                updatedAt = DateTimeOffset.UtcNow 
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to update schema knowledge for table: {TableName}", request.TableName);
+            return StatusCode(500, new { message = "Failed to update schema knowledge", error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Collect query feedback and corrections for learning
+    /// </summary>
+    [HttpPost("feedback/query")]
+    public async Task<IActionResult> SubmitQueryFeedback(
+        [FromBody] QueryFeedbackRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (!ModelState.IsValid)
+            {
+                return BadRequest(ModelState);
+            }
+
+            _logger.LogInformation("Receiving query feedback for query: {QueryId}", request.QueryId);
+
+            // Store feedback in vector store for learning
+            var metadata = new Dictionary<string, object>
+            {
+                ["type"] = "query_feedback",
+                ["query_id"] = request.QueryId,
+                ["rating"] = request.Rating,
+                ["feedback_type"] = request.FeedbackType,
+                ["user"] = User.Identity?.Name ?? "anonymous",
+                ["created_at"] = DateTimeOffset.UtcNow.ToString("O")
+            };
+
+            if (!string.IsNullOrWhiteSpace(request.CorrectedSql))
+            {
+                metadata["corrected_sql"] = request.CorrectedSql;
+            }
+
+            var feedbackText = $"Query feedback: {request.Comments}. Original query: {request.OriginalQuery}";
+            if (!string.IsNullOrWhiteSpace(request.CorrectedSql))
+            {
+                feedbackText += $". Corrected SQL: {request.CorrectedSql}";
+            }
+
+            await _vectorStore.StoreEmbeddingAsync(
+                $"feedback_{Guid.NewGuid()}",
+                await _memoryService.GenerateEmbeddingAsync(feedbackText, cancellationToken),
+                metadata,
+                cancellationToken);
+
+            return Ok(new { 
+                message = "Feedback submitted successfully", 
+                submittedAt = DateTimeOffset.UtcNow 
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to submit query feedback");
+            return StatusCode(500, new { message = "Failed to submit feedback", error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Get learned query suggestions for a database context
+    /// </summary>
+    [HttpGet("suggestions/{databaseContext}")]
+    public async Task<IActionResult> GetQuerySuggestions(
+        string databaseContext,
+        [FromQuery] string? query = null,
+        [FromQuery] int limit = 10,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            _logger.LogInformation("Getting query suggestions for context: {DatabaseContext}", databaseContext);
+
+            var suggestions = await _memoryService.GetQuerySuggestionsAsync(
+                databaseContext, 
+                query, 
+                limit, 
+                cancellationToken);
+
+            return Ok(new QuerySuggestionsResponse
+            {
+                DatabaseContext = databaseContext,
+                Query = query,
+                Suggestions = suggestions,
+                Count = suggestions.Count()
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to get query suggestions for context: {DatabaseContext}", databaseContext);
+            return StatusCode(500, new { message = "Failed to get query suggestions", error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Perform semantic search across stored knowledge
+    /// </summary>
+    [HttpPost("vector-search")]
+    public async Task<IActionResult> VectorSearch(
+        [FromBody] VectorSearchRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (!ModelState.IsValid)
+            {
+                return BadRequest(ModelState);
+            }
+
+            _logger.LogInformation("Performing vector search for query: {Query}", request.Query);
+
+            var embedding = await _memoryService.GenerateEmbeddingAsync(request.Query, cancellationToken);
+            var results = await _vectorStore.SearchSimilarAsync(
+                embedding, 
+                request.TopK, 
+                request.Filters, 
+                cancellationToken);
+
+            return Ok(new VectorSearchResponse
+            {
+                Query = request.Query,
+                Results = results,
+                Count = results.Count()
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to perform vector search");
+            return StatusCode(500, new { message = "Failed to perform vector search", error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Teach data synonyms and aliases
+    /// </summary>
+    [HttpPost("teaching/synonym")]
+    public async Task<IActionResult> TeachSynonym(
+        [FromBody] SynonymTeachingRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (!ModelState.IsValid)
+            {
+                return BadRequest(ModelState);
+            }
+
+            _logger.LogInformation("Teaching synonym: {Term} -> {Synonyms}", request.CanonicalTerm, string.Join(", ", request.Synonyms));
+
+            // Store synonyms in vector store for semantic matching
+            var metadata = new Dictionary<string, object>
+            {
+                ["type"] = "synonym",
+                ["canonical_term"] = request.CanonicalTerm,
+                ["context"] = request.Context,
+                ["taught_by"] = User.Identity?.Name ?? "unknown",
+                ["created_at"] = DateTimeOffset.UtcNow.ToString("O")
+            };
+
+            var synonymText = $"Synonyms for {request.CanonicalTerm}: {string.Join(", ", request.Synonyms)}. Context: {request.Context}";
+            
+            await _vectorStore.StoreEmbeddingAsync(
+                $"synonym_{Guid.NewGuid()}",
+                await _memoryService.GenerateEmbeddingAsync(synonymText, cancellationToken),
+                metadata,
+                cancellationToken);
+
+            return Ok(new { 
+                message = "Synonym taught successfully", 
+                canonicalTerm = request.CanonicalTerm,
+                synonyms = request.Synonyms,
+                taughtAt = DateTimeOffset.UtcNow 
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to teach synonym");
+            return StatusCode(500, new { message = "Failed to teach synonym", error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Define business logic rules
+    /// </summary>
+    [HttpPost("teaching/business-rule")]
+    public async Task<IActionResult> TeachBusinessRule(
+        [FromBody] BusinessRuleTeachingRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (!ModelState.IsValid)
+            {
+                return BadRequest(ModelState);
+            }
+
+            _logger.LogInformation("Teaching business rule: {RuleName}", request.RuleName);
+
+            // Store business rule in vector store and knowledge graph
+            var metadata = new Dictionary<string, object>
+            {
+                ["type"] = "business_rule",
+                ["rule_name"] = request.RuleName,
+                ["rule_type"] = request.RuleType,
+                ["applies_to"] = request.AppliesTo,
+                ["taught_by"] = User.Identity?.Name ?? "unknown",
+                ["created_at"] = DateTimeOffset.UtcNow.ToString("O")
+            };
+
+            var ruleText = $"Business rule {request.RuleName}: {request.Description}. Applies to: {request.AppliesTo}";
+            
+            await _vectorStore.StoreEmbeddingAsync(
+                $"business_rule_{Guid.NewGuid()}",
+                await _memoryService.GenerateEmbeddingAsync(ruleText, cancellationToken),
+                metadata,
+                cancellationToken);
+
+            return Ok(new { 
+                message = "Business rule taught successfully", 
+                ruleName = request.RuleName,
+                taughtAt = DateTimeOffset.UtcNow 
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to teach business rule");
+            return StatusCode(500, new { message = "Failed to teach business rule", error = ex.Message });
+        }
+    }
+}
+
+// Request/Response DTOs
+public record GraphVisualizationResponse
+{
+    public string DatabaseContext { get; init; } = string.Empty;
+    public List<GraphNode> Nodes { get; init; } = new();
+    public List<GraphEdge> Edges { get; init; } = new();
+    public GraphLayoutHints LayoutHints { get; init; } = new("force-directed", new Dictionary<string, object>());
+    public int TotalNodes { get; init; }
+    public int TotalRelationships { get; init; }
+}
+
+public record NodeNeighborhoodResponse
+{
+    public string CenterNodeId { get; init; } = string.Empty;
+    public int Depth { get; init; }
+    public List<GraphNode> Nodes { get; init; } = new();
+    public List<GraphRelationship> Relationships { get; init; } = new();
+    public int TotalConnections { get; init; }
+}
+
+public record RelationshipCreateRequest
+{
+    [Required]
+    public string SourceNodeId { get; init; } = string.Empty;
+    
+    [Required]
+    public string TargetNodeId { get; init; } = string.Empty;
+    
+    [Required]
+    public string RelationshipType { get; init; } = string.Empty;
+    
+    public Dictionary<string, object>? Properties { get; init; }
+    
+    [Range(0.0, 1.0)]
+    public double ConfidenceScore { get; init; } = 0.5;
+    
+    public string? BusinessDescription { get; init; }
+}
+
+public record RelationshipConfirmRequest
+{
+    [Range(0.0, 1.0)]
+    public double ConfidenceScore { get; init; } = 1.0;
+}
+
+public record RelationshipResponse
+{
+    public string Id { get; init; } = string.Empty;
+    public string SourceNodeId { get; init; } = string.Empty;
+    public string TargetNodeId { get; init; } = string.Empty;
+    public string Type { get; init; } = string.Empty;
+    public Dictionary<string, object> Properties { get; init; } = new();
+    public double ConfidenceScore { get; init; }
+    public DateTimeOffset CreatedAt { get; init; }
+}
+
+public record SchemaKnowledgeUpdateRequest
+{
+    [Required]
+    public string DatabaseContext { get; init; } = string.Empty;
+    
+    [Required]
+    public string TableName { get; init; } = string.Empty;
+    
+    public string? BusinessDescription { get; init; }
+    
+    public Dictionary<string, string>? ColumnDescriptions { get; init; }
+    
+    public List<string>? BusinessRules { get; init; }
+}
+
+public record QueryFeedbackRequest
+{
+    [Required]
+    public string QueryId { get; init; } = string.Empty;
+    
+    [Required]
+    public string OriginalQuery { get; init; } = string.Empty;
+    
+    [Range(1, 5)]
+    public int Rating { get; init; }
+    
+    [Required]
+    public string FeedbackType { get; init; } = string.Empty; // "helpful", "incorrect", "incomplete"
+    
+    public string? Comments { get; init; }
+    
+    public string? CorrectedSql { get; init; }
+}
+
+public record QuerySuggestionsResponse
+{
+    public string DatabaseContext { get; init; } = string.Empty;
+    public string? Query { get; init; }
+    public List<QuerySuggestion> Suggestions { get; init; } = new();
+    public int Count { get; init; }
+}
+
+public record VectorSearchRequest
+{
+    [Required]
+    public string Query { get; init; } = string.Empty;
+    
+    [Range(1, 100)]
+    public int TopK { get; init; } = 10;
+    
+    public Dictionary<string, object>? Filters { get; init; }
+}
+
+public record VectorSearchResponse
+{
+    public string Query { get; init; } = string.Empty;
+    public List<VectorSearchResult> Results { get; init; } = new();
+    public int Count { get; init; }
+}
+
+public record SynonymTeachingRequest
+{
+    [Required]
+    public string CanonicalTerm { get; init; } = string.Empty;
+    
+    [Required]
+    public List<string> Synonyms { get; init; } = new();
+    
+    public string Context { get; init; } = string.Empty;
+}
+
+public record BusinessRuleTeachingRequest
+{
+    [Required]
+    public string RuleName { get; init; } = string.Empty;
+    
+    [Required]
+    public string Description { get; init; } = string.Empty;
+    
+    [Required]
+    public string RuleType { get; init; } = string.Empty; // "validation", "calculation", "constraint"
+    
+    public string AppliesTo { get; init; } = string.Empty; // table, column, or relationship
+}
+
+// Additional supporting types
+public record GraphNode(string Id, string Label, string Type, Dictionary<string, object> Properties);
+public record GraphEdge(string Id, string Source, string Target, string Type, Dictionary<string, object> Properties);
+public record GraphLayoutHints(string SuggestedLayout, Dictionary<string, object> Parameters);
+public record GraphRelationship(string Id, string Type, string SourceNodeId, string TargetNodeId, Dictionary<string, object> Properties);
+public record QuerySuggestion(string Text, double Relevance, string Context);
+public record VectorSearchResult(string Id, double Score, Dictionary<string, object> Metadata, double Distance, int Rank);

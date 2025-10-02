@@ -1,0 +1,10 @@
+{
+  "question": "How many users are in the database?",
+  "loading_indicator_visible": false,
+  "response_time_ms": 62077,
+  "input_enabled_after_response": true,
+  "response_text": "Bot: Let me explain this SQL query in simple terms.\n\n**What is an SQL query?**\nAn SQL (Structured Query Language) query is a way to ask a computer database for information. It\u0027s like asking a librarian to fetch a book from the shelf, but instead of books, we\u0027re looking at data stored on computers.\n\n**This specific query:**\nThe query says:\n\n1. **SELECT**: We want to get some information (not all of it) from the database.\n2. **COUNT([Id])**: We only care about one thing: how many rows (or records) are there in a particular table, and specifically, we\u0027re interested in counting the number of **unique IDs**. Think of an ID like a social security number or a student ID - it\u0027s a way to identify each person uniquely.\n3. **FROM [Users]**: We want to look at data from a table called **[Users]**.\n\nSo, when you put it all together, this query is saying:\n\n\u0022Hey database! I\u0027d like to know how many unique people (identified by their IDs) are stored in the Users table.\u0022\n\nIn simpler terms, if you had a list of students with names and IDs, this query would count how many different students there are, not counting duplicates or repeated entries.",
+  "response_length": 1143,
+  "test_result": "PASS",
+  "test_duration_ms": 63006
+}

@@ -1,0 +1,5 @@
+{
+  "model": "sqlcoder:latest",
+  "prompt": "Generate SQL to count users from a table called users: How many users do I have?",
+  "stream": false
+}

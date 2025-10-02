@@ -1,0 +1,10 @@
+{
+  "settingsStatus": "                    - heading \"Connection Status\" [level=4] [ref=e272]",
+  "connectionStatus": "                    - paragraph [ref=e273]: ✓ Connected",
+  "query": "SHOW TABLES",
+  "responseText": "",
+  "responseSql": "",
+  "responseTimeSeconds": null,
+  "networkRequests": [],
+  "networkCaptureError": "Unexpected token '#', \"### Result\"... is not valid JSON"
+}

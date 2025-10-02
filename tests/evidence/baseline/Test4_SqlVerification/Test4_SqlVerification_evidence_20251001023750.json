@@ -1,0 +1,16 @@
+{
+  "question": "Show me all users with their names and emails",
+  "ai_response_full": "Bot: Error: HTTP 500",
+  "extracted_sql": "",
+  "sql_extraction_warning": "Could not extract SQL query",
+  "verification_instructions": {
+    "database": "ChatDbDev",
+    "sql_file": "See ai_response_full for SQL",
+    "comparison_needed": true,
+    "verdict_status": "PENDING_MANUAL_VERIFICATION"
+  },
+  "contains_sql_keywords": false,
+  "test_result": "FAIL",
+  "error_message": "  AI response should contain SQL keywords\r\n  Expected: True\r\n  But was:  False\r\n",
+  "stack_trace": "   at NUnit.Framework.Assert.ReportFailure(String message)\r\n   at NUnit.Framework.Assert.ReportFailure(ConstraintResult result, String message, Object[] args)\r\n   at NUnit.Framework.Assert.That[TActual](TActual actual, IResolveConstraint expression, String message, Object[] args)\r\n   at DatabaseChatApp.UiTests.BaselineE2ETests.Test4_SqlVerificationAgainstDatabase() in c:\\Users\\loxly\\Desktop\\Projects\\Loxly - Personal Projects\\Chat2DB\\tests\\DatabaseChatApp.UiTests\\BaselineE2ETests.cs:line 497"
+}

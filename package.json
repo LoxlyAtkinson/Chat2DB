@@ -1,0 +1,28 @@
+{
+  "name": "chat2db",
+  "version": "1.0.0",
+  "description": "",
+  "main": "asset.js",
+  "directories": {
+    "doc": "docs",
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "axios": "^1.12.2",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "playwright": "^1.55.1",
+    "puppeteer": "^24.22.3",
+    "sqlite3": "^5.1.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.55.1"
+  }
+}

@@ -1,0 +1,6 @@
+@DatabaseChatApp.Api_HostAddress = http://localhost:5169
+
+GET {{DatabaseChatApp.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

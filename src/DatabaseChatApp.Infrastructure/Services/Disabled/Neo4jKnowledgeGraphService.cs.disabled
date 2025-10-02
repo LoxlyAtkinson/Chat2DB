@@ -1,0 +1,697 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using DatabaseChatApp.Core.Configuration;
+using DatabaseChatApp.Core.Models;
+using DatabaseChatApp.Core.Services;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Neo4j.Driver;
+
+namespace DatabaseChatApp.Infrastructure.Services.Graph;
+
+public class Neo4jKnowledgeGraphService : IKnowledgeGraphService, IDisposable
+{
+    private readonly IDriver _driver;
+    private readonly Neo4jOptions _options;
+    private readonly ILogger<Neo4jKnowledgeGraphService> _logger;
+    private bool _disposed = false;
+
+    public Neo4jKnowledgeGraphService(
+        IOptions<Neo4jOptions> options,
+        ILogger<Neo4jKnowledgeGraphService> logger)
+    {
+        _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+
+        try
+        {
+            _driver = GraphDatabase.Driver(_options.Uri, AuthTokens.Basic(_options.Username, _options.Password));
+            _logger.LogInformation("Connected to Neo4j database at {Uri}", _options.Uri);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to connect to Neo4j database");
+            throw;
+        }
+    }
+
+    public async Task<GraphNode> CreateNodeAsync(GraphNode node, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _logger.LogDebug("Creating node with labels: {Labels}", string.Join(", ", node.Labels));
+
+            var session = _driver.AsyncSession();
+            try
+            {
+                var labelsString = string.Join(":", node.Labels.Select(l => $"`{l}`"));
+                var propertiesString = string.Join(", ", node.Properties.Select(p => $"{p.Key}: ${p.Key}"));
+                
+                var query = $@"
+                    CREATE (n:{labelsString} {{id: $id, {propertiesString}, createdAt: datetime(), updatedAt: datetime()}})
+                    RETURN n";
+
+                var parameters = new Dictionary<string, object>(node.Properties)
+                {
+                    ["id"] = node.Id
+                };
+
+                var result = await session.RunAsync(query, parameters);
+                var record = await result.SingleAsync();
+                var createdNode = record["n"].As<INode>();
+
+                var graphNode = ConvertToGraphNode(createdNode);
+                _logger.LogDebug("Successfully created node with ID: {Id}", graphNode.Id);
+                return graphNode;
+            }
+            finally
+            {
+                await session.CloseAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error creating node");
+            throw;
+        }
+    }
+
+    public async Task<GraphRelationship> CreateRelationshipAsync(GraphRelationship relationship, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _logger.LogDebug("Creating relationship of type: {Type}", relationship.RelationshipType);
+
+            var session = _driver.AsyncSession();
+            try
+            {
+                var propertiesString = string.Join(", ", relationship.Properties.Select(p => $"{p.Key}: ${p.Key}"));
+                
+                var query = $@"
+                    MATCH (source {{id: $sourceId}}), (target {{id: $targetId}})
+                    CREATE (source)-[r:`{relationship.RelationshipType}` {{id: $id, {propertiesString}, createdAt: datetime(), updatedAt: datetime()}}]->(target)
+                    RETURN r";
+
+                var parameters = new Dictionary<string, object>(relationship.Properties)
+                {
+                    ["id"] = relationship.Id,
+                    ["sourceId"] = relationship.SourceNodeId,
+                    ["targetId"] = relationship.TargetNodeId
+                };
+
+                var result = await session.RunAsync(query, parameters);
+                var record = await result.SingleAsync();
+                var createdRelationship = record["r"].As<IRelationship>();
+
+                var graphRelationship = ConvertToGraphRelationship(createdRelationship);
+                _logger.LogDebug("Successfully created relationship with ID: {Id}", graphRelationship.Id);
+                return graphRelationship;
+            }
+            finally
+            {
+                await session.CloseAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error creating relationship");
+            throw;
+        }
+    }
+
+    public async Task<List<Dictionary<string, object>>> ExecuteCypherQueryAsync(string cypherQuery, Dictionary<string, object>? parameters, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _logger.LogDebug("Executing Cypher query: {Query}", cypherQuery);
+
+            var session = _driver.AsyncSession();
+            try
+            {
+                var result = await session.RunAsync(cypherQuery, parameters ?? new Dictionary<string, object>());
+                var records = await result.ToListAsync();
+
+                var results = records.Select(record =>
+                {
+                    var dict = new Dictionary<string, object>();
+                    foreach (var key in record.Keys)
+                    {
+                        dict[key] = ConvertNeo4jValue(record[key]);
+                    }
+                    return dict;
+                }).ToList();
+
+                _logger.LogDebug("Query returned {Count} results", results.Count);
+                return results;
+            }
+            finally
+            {
+                await session.CloseAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error executing Cypher query");
+            throw;
+        }
+    }
+
+    public async Task<List<GraphNode>> FindNodesAsync(List<string> labels, Dictionary<string, object>? properties, int limit, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _logger.LogDebug("Finding nodes with labels: {Labels}", string.Join(", ", labels));
+
+            var session = _driver.AsyncSession();
+            try
+            {
+                var labelsString = string.Join(":", labels.Select(l => $"`{l}`"));
+                var whereClause = "";
+                var parameters = new Dictionary<string, object>();
+
+                if (properties?.Any() == true)
+                {
+                    var conditions = properties.Select((p, i) => 
+                    {
+                        var paramName = $"prop{i}";
+                        parameters[paramName] = p.Value;
+                        return $"n.{p.Key} = ${paramName}";
+                    });
+                    whereClause = " WHERE " + string.Join(" AND ", conditions);
+                }
+
+                var query = $@"
+                    MATCH (n:{labelsString})
+                    {whereClause}
+                    RETURN n
+                    LIMIT {limit}";
+
+                var result = await session.RunAsync(query, parameters);
+                var records = await result.ToListAsync();
+
+                var nodes = records.Select(record => ConvertToGraphNode(record["n"].As<INode>())).ToList();
+                _logger.LogDebug("Found {Count} nodes", nodes.Count);
+                return nodes;
+            }
+            finally
+            {
+                await session.CloseAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error finding nodes");
+            throw;
+        }
+    }
+
+    public async Task<List<GraphRelationship>> FindRelationshipsAsync(string? relationshipType, Dictionary<string, object>? properties, int limit, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _logger.LogDebug("Finding relationships of type: {Type}", relationshipType ?? "ALL");
+
+            var session = _driver.AsyncSession();
+            try
+            {
+                var whereClause = "";
+                var parameters = new Dictionary<string, object>();
+
+                if (properties?.Any() == true)
+                {
+                    var conditions = properties.Select((p, i) => 
+                    {
+                        var paramName = $"prop{i}";
+                        parameters[paramName] = p.Value;
+                        return $"r.{p.Key} = ${paramName}";
+                    });
+                    whereClause = " WHERE " + string.Join(" AND ", conditions);
+                }
+
+                // Build relationship pattern - handle null/empty type
+                var relationshipPattern = string.IsNullOrWhiteSpace(relationshipType) 
+                    ? "[r]" 
+                    : $"[r:`{relationshipType}`]";
+
+                var query = $@"
+                    MATCH ()-{relationshipPattern}->()
+                    {whereClause}
+                    RETURN r
+                    LIMIT {limit}";
+
+                var result = await session.RunAsync(query, parameters);
+                var records = await result.ToListAsync();
+
+                var relationships = records.Select(record => ConvertToGraphRelationship(record["r"].As<IRelationship>())).ToList();
+                _logger.LogDebug("Found {Count} relationships", relationships.Count);
+                return relationships;
+            }
+            finally
+            {
+                await session.CloseAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error finding relationships");
+            throw;
+        }
+    }
+
+    public async Task<List<GraphPath>> FindPathsAsync(string sourceNodeId, string targetNodeId, int maxDepth, List<string>? relationshipTypes, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _logger.LogDebug("Finding paths from {Source} to {Target} with max depth {Depth}", sourceNodeId, targetNodeId, maxDepth);
+
+            var session = _driver.AsyncSession();
+            try
+            {
+                var relationshipFilter = relationshipTypes?.Any() == true
+                    ? $"[r:{string.Join("|", relationshipTypes.Select(t => $"`{t}`"))}*1..{maxDepth}]"
+                    : $"[r*1..{maxDepth}]";
+
+                var query = $@"
+                    MATCH p = (source {{id: $sourceId}})-{relationshipFilter}-(target {{id: $targetId}})
+                    RETURN p
+                    LIMIT 100";
+
+                var parameters = new Dictionary<string, object>
+                {
+                    ["sourceId"] = sourceNodeId,
+                    ["targetId"] = targetNodeId
+                };
+
+                var result = await session.RunAsync(query, parameters);
+                var records = await result.ToListAsync();
+
+                var paths = records.Select(record => ConvertToGraphPath(record["p"].As<IPath>())).ToList();
+                _logger.LogDebug("Found {Count} paths", paths.Count);
+                return paths;
+            }
+            finally
+            {
+                await session.CloseAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error finding paths");
+            throw;
+        }
+    }
+
+    public async Task<GraphNeighborhood> GetNeighborhoodAsync(string nodeId, int depth, List<string>? relationshipTypes, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _logger.LogDebug("Getting neighborhood for node {NodeId} with depth {Depth}", nodeId, depth);
+
+            var session = _driver.AsyncSession();
+            try
+            {
+                var relationshipFilter = relationshipTypes?.Any() == true
+                    ? $"[r:{string.Join("|", relationshipTypes.Select(t => $"`{t}`"))}*1..{depth}]"
+                    : $"[r*1..{depth}]";
+
+                var query = $@"
+                    MATCH (central {{id: $nodeId}})
+                    OPTIONAL MATCH (central)-{relationshipFilter}-(neighbor)
+                    OPTIONAL MATCH (central)-[rel]-(neighbor)
+                    RETURN central, collect(DISTINCT neighbor) as neighbors, collect(DISTINCT rel) as relationships";
+
+                var parameters = new Dictionary<string, object>
+                {
+                    ["nodeId"] = nodeId
+                };
+
+                var result = await session.RunAsync(query, parameters);
+                var record = await result.SingleAsync();
+
+                var centralNode = ConvertToGraphNode(record["central"].As<INode>());
+                var neighbors = record["neighbors"].As<List<object>>()
+                    .Where(n => n != null)
+                    .Select(n => ConvertToGraphNode(n.As<INode>()))
+                    .ToList();
+                var relationships = record["relationships"].As<List<object>>()
+                    .Where(r => r != null)
+                    .Select(r => ConvertToGraphRelationship(r.As<IRelationship>()))
+                    .ToList();
+
+                var relationshipTypeCounts = relationships
+                    .GroupBy(r => r.RelationshipType)
+                    .ToDictionary(g => g.Key, g => g.Count());
+
+                var neighborhood = new GraphNeighborhood(
+                    CentralNode: centralNode,
+                    NeighborNodes: neighbors,
+                    Relationships: relationships,
+                    Depth: depth,
+                    RelationshipTypeCounts: relationshipTypeCounts
+                );
+
+                _logger.LogDebug("Retrieved neighborhood with {NeighborCount} neighbors and {RelationshipCount} relationships", 
+                    neighbors.Count, relationships.Count);
+                return neighborhood;
+            }
+            finally
+            {
+                await session.CloseAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error getting neighborhood");
+            throw;
+        }
+    }
+
+    public async Task<GraphNode> UpdateNodeAsync(string nodeId, Dictionary<string, object> properties, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _logger.LogDebug("Updating node {NodeId}", nodeId);
+
+            var session = _driver.AsyncSession();
+            try
+            {
+                var setClause = string.Join(", ", properties.Select(p => $"n.{p.Key} = ${p.Key}"));
+                
+                var query = $@"
+                    MATCH (n {{id: $nodeId}})
+                    SET {setClause}, n.updatedAt = datetime()
+                    RETURN n";
+
+                var parameters = new Dictionary<string, object>(properties)
+                {
+                    ["nodeId"] = nodeId
+                };
+
+                var result = await session.RunAsync(query, parameters);
+                var record = await result.SingleAsync();
+                var updatedNode = ConvertToGraphNode(record["n"].As<INode>());
+
+                _logger.LogDebug("Successfully updated node {NodeId}", nodeId);
+                return updatedNode;
+            }
+            finally
+            {
+                await session.CloseAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error updating node {NodeId}", nodeId);
+            throw;
+        }
+    }
+
+    public async Task<GraphRelationship> UpdateRelationshipAsync(string relationshipId, Dictionary<string, object> properties, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _logger.LogDebug("Updating relationship {RelationshipId}", relationshipId);
+
+            var session = _driver.AsyncSession();
+            try
+            {
+                var setClause = string.Join(", ", properties.Select(p => $"r.{p.Key} = ${p.Key}"));
+                
+                var query = $@"
+                    MATCH ()-[r {{id: $relationshipId}}]->()
+                    SET {setClause}, r.updatedAt = datetime()
+                    RETURN r";
+
+                var parameters = new Dictionary<string, object>(properties)
+                {
+                    ["relationshipId"] = relationshipId
+                };
+
+                var result = await session.RunAsync(query, parameters);
+                var record = await result.SingleAsync();
+                var updatedRelationship = ConvertToGraphRelationship(record["r"].As<IRelationship>());
+
+                _logger.LogDebug("Successfully updated relationship {RelationshipId}", relationshipId);
+                return updatedRelationship;
+            }
+            finally
+            {
+                await session.CloseAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error updating relationship {RelationshipId}", relationshipId);
+            throw;
+        }
+    }
+
+    public async Task DeleteNodeAsync(string nodeId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _logger.LogDebug("Deleting node {NodeId}", nodeId);
+
+            var session = _driver.AsyncSession();
+            try
+            {
+                var query = @"
+                    MATCH (n {id: $nodeId})
+                    DETACH DELETE n";
+
+                var parameters = new Dictionary<string, object>
+                {
+                    ["nodeId"] = nodeId
+                };
+
+                await session.RunAsync(query, parameters);
+                _logger.LogDebug("Successfully deleted node {NodeId}", nodeId);
+            }
+            finally
+            {
+                await session.CloseAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error deleting node {NodeId}", nodeId);
+            throw;
+        }
+    }
+
+    public async Task DeleteRelationshipAsync(string relationshipId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _logger.LogDebug("Deleting relationship {RelationshipId}", relationshipId);
+
+            var session = _driver.AsyncSession();
+            try
+            {
+                var query = @"
+                    MATCH ()-[r {id: $relationshipId}]->()
+                    DELETE r";
+
+                var parameters = new Dictionary<string, object>
+                {
+                    ["relationshipId"] = relationshipId
+                };
+
+                await session.RunAsync(query, parameters);
+                _logger.LogDebug("Successfully deleted relationship {RelationshipId}", relationshipId);
+            }
+            finally
+            {
+                await session.CloseAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error deleting relationship {RelationshipId}", relationshipId);
+            throw;
+        }
+    }
+
+    public async Task<GraphStatistics> GetGraphStatisticsAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            _logger.LogDebug("Retrieving graph statistics");
+
+            var session = _driver.AsyncSession();
+            try
+            {
+                var query = @"
+                    CALL db.stats.retrieve('GRAPH') YIELD data
+                    RETURN data.nodeCount as nodeCount, 
+                           data.relationshipCount as relationshipCount,
+                           data.labels as labels,
+                           data.relationshipTypes as relationshipTypes";
+
+                var result = await session.RunAsync(query);
+                var record = await result.SingleAsync();
+
+                var totalNodes = record["nodeCount"].As<int>();
+                var totalRelationships = record["relationshipCount"].As<int>();
+                
+                // Get label and relationship type counts
+                var labelCounts = await GetLabelCounts(session);
+                var relationshipTypeCounts = await GetRelationshipTypeCounts(session);
+
+                var statistics = new GraphStatistics(
+                    TotalNodes: totalNodes,
+                    TotalRelationships: totalRelationships,
+                    NodeLabelCounts: labelCounts,
+                    RelationshipTypeCounts: relationshipTypeCounts,
+                    AverageNodeDegree: totalRelationships > 0 ? (double)totalRelationships * 2 / totalNodes : 0,
+                    MaxNodeDegree: await GetMaxNodeDegree(session),
+                    ConnectedComponents: await GetConnectedComponents(session),
+                    ClusteringCoefficient: 0.0, // Placeholder - complex calculation
+                    GeneratedAt: DateTimeOffset.UtcNow,
+                    AdditionalMetrics: new Dictionary<string, object>()
+                );
+
+                _logger.LogDebug("Retrieved graph statistics: {NodeCount} nodes, {RelationshipCount} relationships", 
+                    totalNodes, totalRelationships);
+                return statistics;
+            }
+            finally
+            {
+                await session.CloseAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error retrieving graph statistics");
+            throw;
+        }
+    }
+
+    private GraphNode ConvertToGraphNode(INode node)
+    {
+        var properties = node.Properties.ToDictionary(p => p.Key, p => p.Value);
+        var createdAt = properties.TryGetValue("createdAt", out var created) ? 
+            DateTimeOffset.Parse(created.ToString()) : DateTimeOffset.UtcNow;
+        var updatedAt = properties.TryGetValue("updatedAt", out var updated) ? 
+            DateTimeOffset.Parse(updated.ToString()) : DateTimeOffset.UtcNow;
+
+        return new GraphNode(
+            Id: properties["id"].ToString(),
+            Labels: node.Labels.ToList(),
+            Properties: properties,
+            CreatedAt: createdAt,
+            UpdatedAt: updatedAt
+        );
+    }
+
+    private GraphRelationship ConvertToGraphRelationship(IRelationship relationship)
+    {
+        var properties = relationship.Properties.ToDictionary(p => p.Key, p => p.Value);
+        var createdAt = properties.TryGetValue("createdAt", out var created) ? 
+            DateTimeOffset.Parse(created.ToString()) : DateTimeOffset.UtcNow;
+        var updatedAt = properties.TryGetValue("updatedAt", out var updated) ? 
+            DateTimeOffset.Parse(updated.ToString()) : DateTimeOffset.UtcNow;
+
+        return new GraphRelationship(
+            Id: properties["id"].ToString(),
+            SourceNodeId: relationship.StartNodeId.ToString(),
+            TargetNodeId: relationship.EndNodeId.ToString(),
+            RelationshipType: relationship.Type,
+            Properties: properties,
+            CreatedAt: createdAt,
+            UpdatedAt: updatedAt
+        );
+    }
+
+    private GraphPath ConvertToGraphPath(IPath path)
+    {
+        var nodes = path.Nodes.Select(ConvertToGraphNode).ToList();
+        var relationships = path.Relationships.Select(ConvertToGraphRelationship).ToList();
+
+        return new GraphPath(
+            Nodes: nodes,
+            Relationships: relationships,
+            TotalWeight: relationships.Sum(r => r.Strength ?? 1.0),
+            Length: path.Length,
+            PathType: "Simple"
+        );
+    }
+
+    private object ConvertNeo4jValue(object value)
+    {
+        return value switch
+        {
+            INode node => ConvertToGraphNode(node),
+            IRelationship relationship => ConvertToGraphRelationship(relationship),
+            IPath path => ConvertToGraphPath(path),
+            _ => value
+        };
+    }
+
+    private async Task<Dictionary<string, int>> GetLabelCounts(IAsyncSession session)
+    {
+        var query = "CALL db.labels() YIELD label RETURN label";
+        var result = await session.RunAsync(query);
+        var records = await result.ToListAsync();
+        
+        var labelCounts = new Dictionary<string, int>();
+        foreach (var record in records)
+        {
+            var label = record["label"].As<string>();
+            var countQuery = $"MATCH (n:`{label}`) RETURN count(n) as count";
+            var countResult = await session.RunAsync(countQuery);
+            var countRecord = await countResult.SingleAsync();
+            labelCounts[label] = countRecord["count"].As<int>();
+        }
+        
+        return labelCounts;
+    }
+
+    private async Task<Dictionary<string, int>> GetRelationshipTypeCounts(IAsyncSession session)
+    {
+        var query = "CALL db.relationshipTypes() YIELD relationshipType RETURN relationshipType";
+        var result = await session.RunAsync(query);
+        var records = await result.ToListAsync();
+        
+        var typeCounts = new Dictionary<string, int>();
+        foreach (var record in records)
+        {
+            var type = record["relationshipType"].As<string>();
+            var countQuery = $"MATCH ()-[r:`{type}`]->() RETURN count(r) as count";
+            var countResult = await session.RunAsync(countQuery);
+            var countRecord = await countResult.SingleAsync();
+            typeCounts[type] = countRecord["count"].As<int>();
+        }
+        
+        return typeCounts;
+    }
+
+    private async Task<int> GetMaxNodeDegree(IAsyncSession session)
+    {
+        var query = "MATCH (n) RETURN max(size((n)--()) ) as maxDegree";
+        var result = await session.RunAsync(query);
+        var record = await result.SingleAsync();
+        return record["maxDegree"].As<int>();
+    }
+
+    private async Task<int> GetConnectedComponents(IAsyncSession session)
+    {
+        // Simplified connected components calculation
+        var query = "MATCH (n) WHERE NOT (n)--() RETURN count(n) as isolatedNodes";
+        var result = await session.RunAsync(query);
+        var record = await result.SingleAsync();
+        return record["isolatedNodes"].As<int>() + 1; // Simplified estimate
+    }
+
+    public void Dispose()
+    {
+        if (!_disposed)
+        {
+            _driver?.Dispose();
+            _disposed = true;
+        }
+    }
+}

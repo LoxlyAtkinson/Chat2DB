@@ -1,0 +1,65 @@
+{
+  "testStartTime": "2025-09-25T13:48:57.632Z",
+  "phases": [
+    {
+      "phase": "First Impressions",
+      "duration": 2891,
+      "title": "Database Chat App",
+      "headings": [
+        "Database Chat",
+        "Insight Workspace",
+        "Active connection",
+        "Conversation"
+      ],
+      "visibleButtons": [
+        "Reset to default",
+        "Test connection",
+        "\"Show me all the tables in my database\"",
+        "\"What are the most recent records?\"",
+        "\"How many users do I have?\"",
+        "Send⏎"
+      ],
+      "hasError": false,
+      "hasLoading": false,
+      "clarity": "CLEAR",
+      "immediateValue": "OBVIOUS"
+    },
+    {
+      "phase": "Navigation & Orientation",
+      "duration": 1702,
+      "navigationLinks": 3,
+      "hasActiveIndicator": true,
+      "navigationClarity": "CLEAR"
+    },
+    {
+      "phase": "Database Connection",
+      "duration": 2536,
+      "inputsAvailable": 1,
+      "connectionMethodClear": true,
+      "hasConnectButton": false
+    },
+    {
+      "phase": "Error Handling & Edge Cases",
+      "duration": 11288,
+      "emptyMessageHandled": true,
+      "invalidQueryHandled": true
+    }
+  ],
+  "overallScore": 1.5,
+  "criticalIssues": [
+    "Chat response timeout - users will abandon",
+    "Database query timeout - critical functionality failure",
+    "Phase 4 - Chat Interface: sendButton is not defined",
+    "No response to invalid query - system appears broken"
+  ],
+  "userFrictionPoints": [
+    "No validation for empty messages - poor UX"
+  ],
+  "recommendations": [
+    "🚨 URGENT: Fix critical issues that cause user abandonment",
+    "⚡ HIGH: Address user friction points to improve experience",
+    "📈 PRIORITY: Major UX improvements needed before public release"
+  ],
+  "totalTestDuration": 48873,
+  "testEndTime": "2025-09-25T13:49:46.505Z"
+}

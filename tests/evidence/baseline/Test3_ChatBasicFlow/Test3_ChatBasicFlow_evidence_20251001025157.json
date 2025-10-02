@@ -1,0 +1,10 @@
+{
+  "question": "How many users are in the database?",
+  "loading_indicator_visible": false,
+  "response_time_ms": 54,
+  "input_enabled_after_response": true,
+  "response_text": "Bot: Error: HTTP 500",
+  "response_length": 20,
+  "test_result": "PASS",
+  "test_duration_ms": 3732
+}

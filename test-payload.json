@@ -1,0 +1,5 @@
+{
+  "message": "show me all the tables in my database",
+  "provider": "Ollama",
+  "connectionString": "Data Source=C:\\Users\\loxly\\Desktop\\Projects\\Loxly - Personal Projects\\Chat2DB\\test-data\\ECommerceTest.db;"
+}

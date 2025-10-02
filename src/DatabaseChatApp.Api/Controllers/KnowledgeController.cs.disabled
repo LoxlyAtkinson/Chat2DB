@@ -1,0 +1,496 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using DatabaseChatApp.Core.Models;
+using DatabaseChatApp.Core.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
+
+namespace DatabaseChatApp.Api.Controllers;
+
+/// <summary>
+/// API controller for knowledge graph operations and semantic relationship management.
+/// Provides endpoints for creating, querying, and managing graph-based knowledge structures.
+/// </summary>
+[ApiController]
+[Route("api/[controller]")]
+[Produces("application/json")]
+[Authorize] // Require authentication for all knowledge graph operations
+public class KnowledgeController : ControllerBase
+{
+    private readonly IKnowledgeGraphService _knowledgeGraphService;
+    private readonly ILogger<KnowledgeController> _logger;
+
+    public KnowledgeController(
+        IKnowledgeGraphService knowledgeGraphService,
+        ILogger<KnowledgeController> logger)
+    {
+        _knowledgeGraphService = knowledgeGraphService ?? throw new ArgumentNullException(nameof(knowledgeGraphService));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <summary>
+    /// Creates a new node in the knowledge graph with specified labels and properties.
+    /// </summary>
+    /// <param name="request">Node creation request</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    /// <returns>Created node with assigned ID</returns>
+    [HttpPost("nodes")]
+    [Authorize(Roles = "Admin,KnowledgeEditor")] // Require elevated privileges for creating nodes
+    [ProducesResponseType(typeof(GraphNode), StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+    public async Task<ActionResult<GraphNode>> CreateNodeAsync(
+        [FromBody] CreateNodeRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            _logger.LogInformation("Creating node with labels: {Labels}", string.Join(", ", request.Labels));
+
+            if (!request.Labels.Any())
+            {
+                return BadRequest("At least one label is required");
+            }
+
+            var node = new GraphNode(
+                Id: Guid.NewGuid().ToString(),
+                Labels: request.Labels,
+                Properties: request.Properties,
+                CreatedAt: DateTimeOffset.UtcNow,
+                UpdatedAt: DateTimeOffset.UtcNow,
+                Source: request.Source,
+                Confidence: request.Confidence
+            );
+
+            var createdNode = await _knowledgeGraphService.CreateNodeAsync(node, cancellationToken);
+            
+            _logger.LogInformation("Successfully created node with ID: {NodeId}", createdNode.Id);
+            return CreatedAtAction(nameof(GetNodeAsync), new { id = createdNode.Id }, createdNode);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error creating node");
+            return StatusCode(500, "An error occurred while creating the node");
+        }
+    }
+
+    /// <summary>
+    /// Creates a relationship between two existing nodes in the knowledge graph.
+    /// </summary>
+    /// <param name="request">Relationship creation request</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    /// <returns>Created relationship with assigned ID</returns>
+    [HttpPost("relationships")]
+    [Authorize(Roles = "Admin,KnowledgeEditor")] // Require elevated privileges for creating relationships
+    [ProducesResponseType(typeof(GraphRelationship), StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+    public async Task<ActionResult<GraphRelationship>> CreateRelationshipAsync(
+        [FromBody] CreateRelationshipRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            _logger.LogInformation("Creating relationship of type {Type} from {Source} to {Target}", 
+                request.RelationshipType, request.SourceNodeId, request.TargetNodeId);
+
+            if (string.IsNullOrWhiteSpace(request.SourceNodeId) || 
+                string.IsNullOrWhiteSpace(request.TargetNodeId) ||
+                string.IsNullOrWhiteSpace(request.RelationshipType))
+            {
+                return BadRequest("Source node ID, target node ID, and relationship type are required");
+            }
+
+            var relationship = new GraphRelationship(
+                Id: Guid.NewGuid().ToString(),
+                SourceNodeId: request.SourceNodeId,
+                TargetNodeId: request.TargetNodeId,
+                RelationshipType: request.RelationshipType,
+                Properties: request.Properties,
+                CreatedAt: DateTimeOffset.UtcNow,
+                UpdatedAt: DateTimeOffset.UtcNow,
+                Strength: request.Strength,
+                Source: request.Source
+            );
+
+            var createdRelationship = await _knowledgeGraphService.CreateRelationshipAsync(relationship, cancellationToken);
+            
+            _logger.LogInformation("Successfully created relationship with ID: {RelationshipId}", createdRelationship.Id);
+            return CreatedAtAction(nameof(GetRelationshipAsync), new { id = createdRelationship.Id }, createdRelationship);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error creating relationship");
+            return StatusCode(500, "An error occurred while creating the relationship");
+        }
+    }
+
+    /// <summary>
+    /// Executes a Cypher query against the knowledge graph.
+    /// </summary>
+    /// <param name="request">Cypher query request</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    /// <returns>Query results</returns>
+    [HttpPost("query")]
+    [Authorize(Roles = "Admin,KnowledgeEditor,KnowledgeReader")] // Allow query execution for readers and above
+    [ProducesResponseType(typeof(List<Dictionary<string, object>>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+    public async Task<ActionResult<List<Dictionary<string, object>>>> ExecuteQueryAsync(
+        [FromBody] CypherQueryRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            _logger.LogInformation("Executing Cypher query: {Query}", request.Query);
+
+            if (string.IsNullOrWhiteSpace(request.Query))
+            {
+                return BadRequest("Query is required");
+            }
+
+            var results = await _knowledgeGraphService.ExecuteCypherQueryAsync(
+                request.Query, 
+                request.Parameters, 
+                cancellationToken);
+
+            _logger.LogInformation("Query executed successfully, returned {Count} results", results.Count);
+            return Ok(results);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error executing Cypher query");
+            return StatusCode(500, "An error occurred while executing the query");
+        }
+    }
+
+    /// <summary>
+    /// Finds nodes matching specified criteria.
+    /// </summary>
+    /// <param name="labels">Node labels to match (comma-separated)</param>
+    /// <param name="limit">Maximum number of results</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    /// <returns>List of matching nodes</returns>
+    [HttpGet("nodes")]
+    [ProducesResponseType(typeof(GraphNode[]), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+    public async Task<ActionResult<GraphNode[]>> FindNodesAsync(
+        [FromQuery] string? labels = null,
+        [FromQuery] int limit = 50,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            _logger.LogInformation("Finding nodes with labels: {Labels}", labels);
+
+            var labelList = string.IsNullOrWhiteSpace(labels) 
+                ? new List<string>() 
+                : labels.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList();
+
+            var nodes = await _knowledgeGraphService.FindNodesAsync(labelList, null, limit, cancellationToken);
+            
+            _logger.LogInformation("Found {Count} nodes", nodes.Count);
+            return Ok(nodes.ToArray());
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error finding nodes");
+            return StatusCode(500, "An error occurred while finding nodes");
+        }
+    }
+
+    /// <summary>
+    /// Gets a specific node by ID.
+    /// </summary>
+    /// <param name="id">Node ID</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    /// <returns>Node details</returns>
+    [HttpGet("nodes/{id}")]
+    [ProducesResponseType(typeof(GraphNode), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+    public async Task<ActionResult<GraphNode>> GetNodeAsync(
+        string id,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            _logger.LogInformation("Getting node with ID: {NodeId}", id);
+
+            var nodes = await _knowledgeGraphService.FindNodesAsync(
+                new List<string>(), 
+                new Dictionary<string, object> { ["id"] = id }, 
+                1, 
+                cancellationToken);
+
+            if (!nodes.Any())
+            {
+                return NotFound($"Node with ID {id} not found");
+            }
+
+            return Ok(nodes.First());
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error getting node {NodeId}", id);
+            return StatusCode(500, "An error occurred while getting the node");
+        }
+    }
+
+    /// <summary>
+    /// Gets a specific relationship by ID.
+    /// </summary>
+    /// <param name="id">Relationship ID</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    /// <returns>Relationship details</returns>
+    [HttpGet("relationships/{id}")]
+    [ProducesResponseType(typeof(GraphRelationship), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+    public async Task<ActionResult<GraphRelationship>> GetRelationshipAsync(
+        string id,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            _logger.LogInformation("Getting relationship with ID: {RelationshipId}", id);
+
+            var relationships = await _knowledgeGraphService.FindRelationshipsAsync(
+                null,
+                new Dictionary<string, object> { ["id"] = id }, 
+                1, 
+                cancellationToken);
+
+            if (!relationships.Any())
+            {
+                return NotFound($"Relationship with ID {id} not found");
+            }
+
+            return Ok(relationships.First());
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error getting relationship {RelationshipId}", id);
+            return StatusCode(500, "An error occurred while getting the relationship");
+        }
+    }
+
+    /// <summary>
+    /// Finds paths between two nodes.
+    /// </summary>
+    /// <param name="sourceId">Source node ID</param>
+    /// <param name="targetId">Target node ID</param>
+    /// <param name="maxDepth">Maximum path depth</param>
+    /// <param name="relationshipTypes">Allowed relationship types (comma-separated)</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    /// <returns>List of paths between nodes</returns>
+    [HttpGet("paths")]
+    [ProducesResponseType(typeof(GraphPath[]), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+    public async Task<ActionResult<GraphPath[]>> FindPathsAsync(
+        [FromQuery] string sourceId,
+        [FromQuery] string targetId,
+        [FromQuery] int maxDepth = 5,
+        [FromQuery] string? relationshipTypes = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            _logger.LogInformation("Finding paths from {Source} to {Target}", sourceId, targetId);
+
+            if (string.IsNullOrWhiteSpace(sourceId) || string.IsNullOrWhiteSpace(targetId))
+            {
+                return BadRequest("Source and target node IDs are required");
+            }
+
+            var typeList = string.IsNullOrWhiteSpace(relationshipTypes) 
+                ? null 
+                : relationshipTypes.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList();
+
+            var paths = await _knowledgeGraphService.FindPathsAsync(
+                sourceId, 
+                targetId, 
+                maxDepth, 
+                typeList, 
+                cancellationToken);
+
+            _logger.LogInformation("Found {Count} paths", paths.Count);
+            return Ok(paths.ToArray());
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error finding paths");
+            return StatusCode(500, "An error occurred while finding paths");
+        }
+    }
+
+    /// <summary>
+    /// Gets the neighborhood around a specific node.
+    /// </summary>
+    /// <param name="id">Central node ID</param>
+    /// <param name="depth">Depth of neighborhood</param>
+    /// <param name="relationshipTypes">Types of relationships to follow (comma-separated)</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    /// <returns>Neighborhood graph structure</returns>
+    [HttpGet("nodes/{id}/neighborhood")]
+    [ProducesResponseType(typeof(GraphNeighborhood), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+    public async Task<ActionResult<GraphNeighborhood>> GetNeighborhoodAsync(
+        string id,
+        [FromQuery] int depth = 1,
+        [FromQuery] string? relationshipTypes = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            _logger.LogInformation("Getting neighborhood for node {NodeId} with depth {Depth}", id, depth);
+
+            var typeList = string.IsNullOrWhiteSpace(relationshipTypes) 
+                ? null 
+                : relationshipTypes.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList();
+
+            var neighborhood = await _knowledgeGraphService.GetNeighborhoodAsync(
+                id, 
+                depth, 
+                typeList, 
+                cancellationToken);
+
+            _logger.LogInformation("Retrieved neighborhood with {NeighborCount} neighbors", 
+                neighborhood.NeighborNodes.Count);
+            return Ok(neighborhood);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error getting neighborhood for node {NodeId}", id);
+            return StatusCode(500, "An error occurred while getting the neighborhood");
+        }
+    }
+
+    /// <summary>
+    /// Updates properties of an existing node.
+    /// </summary>
+    /// <param name="id">Node ID to update</param>
+    /// <param name="request">Update request with new properties</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    /// <returns>Updated node</returns>
+    [HttpPut("nodes/{id}")]
+    [Authorize(Roles = "Admin,KnowledgeEditor")] // Require elevated privileges for updating nodes
+    [ProducesResponseType(typeof(GraphNode), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+    public async Task<ActionResult<GraphNode>> UpdateNodeAsync(
+        string id,
+        [FromBody] UpdateNodeRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            _logger.LogInformation("Updating node {NodeId}", id);
+
+            var updatedNode = await _knowledgeGraphService.UpdateNodeAsync(id, request.Properties, cancellationToken);
+            
+            _logger.LogInformation("Successfully updated node {NodeId}", id);
+            return Ok(updatedNode);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error updating node {NodeId}", id);
+            return StatusCode(500, "An error occurred while updating the node");
+        }
+    }
+
+    /// <summary>
+    /// Deletes a node and all its relationships.
+    /// </summary>
+    /// <param name="id">Node ID to delete</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    [HttpDelete("nodes/{id}")]
+    [Authorize(Roles = "Admin")] // Only administrators can delete nodes
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> DeleteNodeAsync(
+        string id,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            _logger.LogInformation("Deleting node {NodeId}", id);
+
+            await _knowledgeGraphService.DeleteNodeAsync(id, cancellationToken);
+            
+            _logger.LogInformation("Successfully deleted node {NodeId}", id);
+            return NoContent();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error deleting node {NodeId}", id);
+            return StatusCode(500, "An error occurred while deleting the node");
+        }
+    }
+
+    /// <summary>
+    /// Gets comprehensive statistics about the knowledge graph.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token</param>
+    /// <returns>Graph statistics and metrics</returns>
+    [HttpGet("statistics")]
+    [ProducesResponseType(typeof(GraphStatistics), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+    public async Task<ActionResult<GraphStatistics>> GetStatisticsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            _logger.LogInformation("Retrieving graph statistics");
+
+            var statistics = await _knowledgeGraphService.GetGraphStatisticsAsync(cancellationToken);
+            
+            _logger.LogInformation("Retrieved statistics: {NodeCount} nodes, {RelationshipCount} relationships", 
+                statistics.TotalNodes, statistics.TotalRelationships);
+            return Ok(statistics);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error retrieving graph statistics");
+            return StatusCode(500, "An error occurred while retrieving statistics");
+        }
+    }
+}
+
+// Request models
+public class CreateNodeRequest
+{
+    public List<string> Labels { get; set; } = new();
+    public Dictionary<string, object> Properties { get; set; } = new();
+    public string? Source { get; set; }
+    public double? Confidence { get; set; }
+}
+
+public class CreateRelationshipRequest
+{
+    public string SourceNodeId { get; set; } = "";
+    public string TargetNodeId { get; set; } = "";
+    public string RelationshipType { get; set; } = "";
+    public Dictionary<string, object> Properties { get; set; } = new();
+    public double? Strength { get; set; }
+    public string? Source { get; set; }
+}
+
+public class CypherQueryRequest
+{
+    public string Query { get; set; } = "";
+    public Dictionary<string, object>? Parameters { get; set; }
+}
+
+public class UpdateNodeRequest
+{
+    public Dictionary<string, object> Properties { get; set; } = new();
+}

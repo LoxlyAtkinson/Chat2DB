@@ -1,0 +1,299 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using DatabaseChatApp.Core.Configuration;
+using DatabaseChatApp.Core.Services;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace DatabaseChatApp.Infrastructure.Services.Memory;
+
+/// <summary>
+/// Production-ready embedding service with batch processing, caching, and multiple provider support
+/// </summary>
+public class EnhancedEmbeddingService : IEmbeddingService
+{
+    private readonly HttpClient _httpClient;
+    private readonly OpenAiOptions _openAiOptions;
+    private readonly OllamaOptions _ollamaOptions;
+    private readonly ILogger<EnhancedEmbeddingService> _logger;
+    private readonly IEmbeddingService _fallbackService;
+    
+    // LRU cache for embeddings
+    private readonly ConcurrentDictionary<string, CacheEntry> _embeddingCache;
+    private readonly int _maxCacheSize = 10000;
+    private readonly TimeSpan _cacheExpiry = TimeSpan.FromHours(24);
+    
+    // Rate limiting
+    private readonly SemaphoreSlim _rateLimitSemaphore;
+    private readonly int _maxConcurrentRequests = 5;
+    
+    // Batch processing configuration
+    private const int DefaultBatchSize = 100;
+    private const int MaxRetries = 3;
+    
+    // Cost tracking
+    private long _totalTokensUsed = 0;
+    private decimal _totalCost = 0m;
+    private const decimal CostPerToken = 0.0001m / 1000; // OpenAI text-embedding-ada-002 pricing
+
+    private record CacheEntry(float[] Embedding, DateTime CreatedAt, int AccessCount)
+    {
+        public int AccessCount { get; set; } = AccessCount;
+    }
+
+    public EnhancedEmbeddingService(
+        HttpClient httpClient,
+        IOptions<OpenAiOptions> openAiOptions,
+        IOptions<OllamaOptions> ollamaOptions,
+        ILogger<EnhancedEmbeddingService> logger,
+        IEmbeddingService fallbackService)
+    {
+        _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+        _openAiOptions = openAiOptions?.Value ?? throw new ArgumentNullException(nameof(openAiOptions));
+        _ollamaOptions = ollamaOptions?.Value ?? throw new ArgumentNullException(nameof(ollamaOptions));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _fallbackService = fallbackService ?? throw new ArgumentNullException(nameof(fallbackService));
+        
+        _embeddingCache = new ConcurrentDictionary<string, CacheEntry>();
+        _rateLimitSemaphore = new SemaphoreSlim(_maxConcurrentRequests, _maxConcurrentRequests);
+        
+        _logger.LogInformation("Enhanced embedding service initialized with OpenAI and Ollama support");
+    }
+
+    public async Task<float[]> GenerateEmbeddingAsync(string text, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            throw new ArgumentException("Text cannot be null or whitespace", nameof(text));
+        }
+
+        var cacheKey = GetCacheKey(text);
+        
+        // Check cache first
+        if (_embeddingCache.TryGetValue(cacheKey, out var cached))
+        {
+            if (DateTime.UtcNow - cached.CreatedAt < _cacheExpiry)
+            {
+                cached.AccessCount++;
+                _logger.LogDebug("Retrieved embedding from cache for text of length {Length}", text.Length);
+                return cached.Embedding;
+            }
+            else
+            {
+                _embeddingCache.TryRemove(cacheKey, out _);
+            }
+        }
+
+        try
+        {
+            float[] embedding;
+            
+            // Try OpenAI first if API key is available
+            if (!string.IsNullOrWhiteSpace(_openAiOptions.ApiKey))
+            {
+                embedding = await GenerateOpenAiEmbeddingAsync(text, cancellationToken);
+            }
+            // Fallback to Ollama
+            else if (!string.IsNullOrWhiteSpace(_ollamaOptions.BaseUrl))
+            {
+                embedding = await GenerateOllamaEmbeddingAsync(text, cancellationToken);
+            }
+            // Final fallback to simple service
+            else
+            {
+                _logger.LogWarning("No embedding provider configured, using fallback service");
+                embedding = await _fallbackService.GenerateEmbeddingAsync(text, cancellationToken);
+            }
+
+            // Cache the result
+            CacheEmbedding(cacheKey, embedding);
+            
+            return embedding;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to generate embedding, falling back to simple service");
+            return await _fallbackService.GenerateEmbeddingAsync(text, cancellationToken);
+        }
+    }
+
+    public async Task<List<float[]>> GenerateBatchEmbeddingsAsync(
+        IEnumerable<string> texts, 
+        int batchSize = DefaultBatchSize, 
+        CancellationToken cancellationToken = default)
+    {
+        var textList = texts.ToList();
+        if (!textList.Any())
+        {
+            return new List<float[]>();
+        }
+
+        var results = new List<float[]>();
+        var batches = textList.Chunk(batchSize);
+
+        foreach (var batch in batches)
+        {
+            try
+            {
+                var batchResults = await ProcessBatchAsync(batch, cancellationToken);
+                results.AddRange(batchResults);
+                
+                _logger.LogDebug("Processed batch of {Count} embeddings", batch.Length);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to process batch, falling back to individual processing");
+                
+                // Fallback to individual processing
+                foreach (var text in batch)
+                {
+                    var embedding = await GenerateEmbeddingAsync(text, cancellationToken);
+                    results.Add(embedding);
+                }
+            }
+        }
+
+        return results;
+    }
+
+    private async Task<float[]> GenerateOpenAiEmbeddingAsync(string text, CancellationToken cancellationToken)
+    {
+        await _rateLimitSemaphore.WaitAsync(cancellationToken);
+        
+        try
+        {
+            var request = new
+            {
+                input = text,
+                model = "text-embedding-ada-002"
+            };
+
+            var json = JsonSerializer.Serialize(request);
+            var content = new StringContent(json, Encoding.UTF8, "application/json");
+            
+            _httpClient.DefaultRequestHeaders.Clear();
+            _httpClient.DefaultRequestHeaders.Add("Authorization", $"Bearer {_openAiOptions.ApiKey}");
+
+            var response = await _httpClient.PostAsync("https://api.openai.com/v1/embeddings", content, cancellationToken);
+            response.EnsureSuccessStatusCode();
+
+            var responseJson = await response.Content.ReadAsStringAsync(cancellationToken);
+            var embeddingResponse = JsonSerializer.Deserialize<OpenAiEmbeddingResponse>(responseJson);
+
+            if (embeddingResponse?.Data?.Any() == true)
+            {
+                var embedding = embeddingResponse.Data[0].Embedding;
+                
+                // Track usage and costs
+                var tokenCount = EstimateTokenCount(text);
+                Interlocked.Add(ref _totalTokensUsed, tokenCount);
+                var cost = tokenCount * CostPerToken;
+                _totalCost += cost;
+                
+                _logger.LogDebug("Generated OpenAI embedding for text of length {Length}, tokens: {Tokens}, cost: ${Cost:F6}", 
+                    text.Length, tokenCount, cost);
+                
+                ValidateEmbeddingDimensions(embedding, 1536); // Ada-002 dimensions
+                return embedding;
+            }
+
+            throw new InvalidOperationException("Invalid response from OpenAI embedding API");
+        }
+        finally
+        {
+            _rateLimitSemaphore.Release();
+        }
+    }
+
+    private async Task<float[]> GenerateOllamaEmbeddingAsync(string text, CancellationToken cancellationToken)
+    {
+        var request = new
+        {
+            model = "nomic-embed-text",
+            prompt = text
+        };
+
+        var json = JsonSerializer.Serialize(request);
+        var content = new StringContent(json, Encoding.UTF8, "application/json");
+
+        var response = await _httpClient.PostAsync($"{_ollamaOptions.BaseUrl}/api/embeddings", content, cancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        var responseJson = await response.Content.ReadAsStringAsync(cancellationToken);
+        var embeddingResponse = JsonSerializer.Deserialize<OllamaEmbeddingResponse>(responseJson);
+
+        if (embeddingResponse?.Embedding != null)
+        {
+            _logger.LogDebug("Generated Ollama embedding for text of length {Length}", text.Length);
+            ValidateEmbeddingDimensions(embeddingResponse.Embedding, 768); // Nomic-embed dimensions
+            return embeddingResponse.Embedding;
+        }
+
+        throw new InvalidOperationException("Invalid response from Ollama embedding API");
+    }
+
+    private async Task<List<float[]>> ProcessBatchAsync(string[] batch, CancellationToken cancellationToken)
+    {
+        var tasks = batch.Select(text => GenerateEmbeddingAsync(text, cancellationToken));
+        return (await Task.WhenAll(tasks)).ToList();
+    }
+
+    private void CacheEmbedding(string key, float[] embedding)
+    {
+        if (_embeddingCache.Count >= _maxCacheSize)
+        {
+            // Remove oldest and least accessed entries
+            var entriesToRemove = _embeddingCache
+                .OrderBy(kvp => kvp.Value.AccessCount)
+                .ThenBy(kvp => kvp.Value.CreatedAt)
+                .Take(_maxCacheSize / 10)
+                .Select(kvp => kvp.Key)
+                .ToList();
+
+            foreach (var entryKey in entriesToRemove)
+            {
+                _embeddingCache.TryRemove(entryKey, out _);
+            }
+        }
+
+        _embeddingCache[key] = new CacheEntry(embedding, DateTime.UtcNow, 1);
+    }
+
+    private static string GetCacheKey(string text)
+    {
+        using var sha256 = System.Security.Cryptography.SHA256.Create();
+        var hash = sha256.ComputeHash(Encoding.UTF8.GetBytes(text));
+        return Convert.ToBase64String(hash);
+    }
+
+    private static void ValidateEmbeddingDimensions(float[] embedding, int expectedDimensions)
+    {
+        if (embedding.Length != expectedDimensions)
+        {
+            throw new InvalidOperationException($"Expected embedding dimensions: {expectedDimensions}, actual: {embedding.Length}");
+        }
+    }
+
+    private static int EstimateTokenCount(string text)
+    {
+        // Rough estimation: 1 token ≈ 4 characters for English text
+        return Math.Max(1, text.Length / 4);
+    }
+
+    public void LogUsageStats()
+    {
+        _logger.LogInformation("Embedding service usage - Total tokens: {Tokens}, Total cost: ${Cost:F6}, Cache entries: {CacheCount}",
+            _totalTokensUsed, _totalCost, _embeddingCache.Count);
+    }
+
+    private record OpenAiEmbeddingResponse(EmbeddingData[] Data);
+    private record EmbeddingData(float[] Embedding);
+    private record OllamaEmbeddingResponse(float[] Embedding);
+}

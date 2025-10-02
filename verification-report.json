@@ -1,0 +1,107 @@
+{
+  "steps": [
+    {
+      "number": 2,
+      "instruction": "Open browser and navigate to: http://localhost:5176",
+      "expectedOutcome": "Landing page with \"Chat2DB - Database Chat\" header and three navigation tabs (Chat, Data Sources, Settings)",
+      "whatToLookFor": [
+        "Header at top with \"INSIGHT WORKSPACE\" title",
+        "Sidebar on left with three menu items",
+        "Main content area on right"
+      ],
+      "observations": [
+        "Header text found: \"null\"",
+        "Sidebar items found: []",
+        "Navigation items: Chat=false, Data Sources=false, Settings=false"
+      ],
+      "status": "⚠️ Minor discrepancy",
+      "issues": [
+        "Header does not contain \"INSIGHT WORKSPACE\" as described in guide",
+        "Not all three navigation items (Chat, Data Sources, Settings) found as described"
+      ]
+    },
+    {
+      "number": 3,
+      "instruction": "Click \"Settings\" in left sidebar (gear icon, third item from top)",
+      "expectedOutcome": "Settings page with \"AI Provider Settings\" section at top",
+      "whatToLookFor": [
+        "Three buttons: Ollama, OpenAI, Azure",
+        "Ollama button in middle (cyan when selected)",
+        "Base URL field with default http://localhost:11434",
+        "Model dropdown with options",
+        "Test Connection button",
+        "Save Settings button (emerald green, full width)"
+      ],
+      "observations": [],
+      "status": "❌ Major error",
+      "issues": [
+        "Error: locator.click: Timeout 30000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('nav a, nav button').filter({ hasText: /settings/i }).first()\u001b[22m\n"
+      ]
+    },
+    {
+      "number": 4,
+      "instruction": "Click \"Chat\" in left sidebar (message icon, first item from top)",
+      "expectedOutcome": "Chat page with three main sections: Active connection panel (top), Conversation section (middle), Chat input field (bottom)",
+      "observations": [],
+      "status": "❌ Major error",
+      "issues": [
+        "Error: locator.click: Timeout 30000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('nav a, nav button').filter({ hasText: /^chat$/i }).first()\u001b[22m\n"
+      ]
+    },
+    {
+      "number": 5,
+      "instruction": "In Active connection panel, select DATABASE PROVIDER dropdown and enter CONNECTION STRING",
+      "expectedOutcome": "DATABASE PROVIDER dropdown, CONNECTION STRING textarea, Test connection button",
+      "observations": [
+        "DATABASE PROVIDER label found: true",
+        "CONNECTION STRING label found: false",
+        "Test connection button found: true"
+      ],
+      "status": "⚠️ Minor discrepancy",
+      "issues": [
+        "CONNECTION STRING label not found as described in guide"
+      ]
+    },
+    {
+      "number": 6,
+      "instruction": "Look for three colored dots with text \"Systems stable\" at top-right of conversation section",
+      "expectedOutcome": "Three colored dots, text \"Systems stable\", expandable health panel",
+      "observations": [
+        "\"Systems stable\" text found: false",
+        "Health status button found: false"
+      ],
+      "status": "⚠️ Minor discrepancy",
+      "issues": [
+        "\"Systems stable\" text not found as described in guide",
+        "Health status button not found"
+      ]
+    },
+    {
+      "number": 7,
+      "instruction": "Type test question in chat input field",
+      "expectedOutcome": "Input field with placeholder \"Ask a question about your database...\"",
+      "observations": [
+        "Chat input placeholder found: false",
+        "Actual placeholder text: \"\""
+      ],
+      "status": "⚠️ Minor discrepancy",
+      "issues": [
+        "Placeholder text differs: Expected \"Ask a question about your database...\", Found \"\""
+      ]
+    },
+    {
+      "number": 9,
+      "instruction": "Look for Manual Verification panel in right sidebar",
+      "expectedOutcome": "Panel with \"Manual Verification\" title, sample query cards, \"Run verification\" buttons",
+      "observations": [
+        "Manual Verification panel found: false",
+        "Run verification button found: false"
+      ],
+      "status": "⚠️ Minor discrepancy",
+      "issues": [
+        "Manual Verification panel not found in right sidebar as described",
+        "Run verification button not found"
+      ]
+    }
+  ]
+}

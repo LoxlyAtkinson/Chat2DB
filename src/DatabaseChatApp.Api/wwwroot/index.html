@@ -1,0 +1,205 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chat2DB - Database Chat</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/milligram/1.4.1/milligram.min.css">
+    <style>
+        body { margin: 2em; }
+        #chat-box { height: 320px; overflow-y: auto; border: 1px solid #ccc; padding: 1em; margin-bottom: 1em; background: #fafafa; }
+        .message { margin-bottom: 1em; white-space: pre-wrap; }
+        .user { color: #0074d9; font-weight: bold; }
+        .bot { color: #2ecc40; font-weight: bold; }
+        .status { font-size: 0.9rem; color: #666; }
+        .connection-panel { margin-bottom: 1.5rem; }
+        .connection-panel label { display: block; font-weight: bold; margin-bottom: 0.3rem; }
+        .connection-actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+        .connection-info { font-size: 0.9rem; color: #444; margin-top: 0.4rem; }
+        table.result-table { margin-top: 0.5rem; border-collapse: collapse; width: 100%; }
+        table.result-table th, table.result-table td { border: 1px solid #ccc; padding: 0.4rem; text-align: left; }
+    </style>
+</head>
+<body>
+    <h2>Chat2DB - Database Chat</h2>
+
+    <div class="connection-panel">
+        <label for="connection-input">Connection String</label>
+        <input type="text" id="connection-input" placeholder="Server=(localdb)\\MSSQLLocalDB;Database=ChatDbDev;Trusted_Connection=True;">
+        <div class="connection-actions">
+            <button id="test-connection" type="button">Test Connection</button>
+            <span id="connection-status" class="connection-info"></span>
+        </div>
+    </div>
+
+    <p class="status" id="status">Ready to chat with your database using the configured AI provider.</p>
+    <div id="chat-box"></div>
+
+    <form id="chat-form">
+        <input type="text" id="chat-input" placeholder="Type your message..." autocomplete="off" style="width:80%">
+        <button type="submit">Send</button>
+    </form>
+
+    <script>
+        const chatBox = document.getElementById('chat-box');
+        const chatForm = document.getElementById('chat-form');
+        const chatInput = document.getElementById('chat-input');
+        const status = document.getElementById('status');
+        const connectionInput = document.getElementById('connection-input');
+        const connectionStatus = document.getElementById('connection-status');
+        const testButton = document.getElementById('test-connection');
+
+        let lastKnownConnection = '';
+
+        initialize();
+
+        async function initialize() {
+            await loadConnectionInfo();
+        }
+
+        async function loadConnectionInfo() {
+            try {
+                const response = await fetch('/api/database/info');
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+                const info = await response.json();
+                if (info.connectionString) {
+                    connectionInput.value = info.connectionString;
+                    lastKnownConnection = info.connectionString;
+                }
+                connectionStatus.textContent = `Provider: ${info.provider ?? 'Unknown'}  |  Database: ${info.database ?? 'Unknown'}`;
+            } catch (error) {
+                connectionStatus.textContent = `Unable to load connection info (${error.message})`;
+            }
+        }
+
+        testButton.addEventListener('click', async () => {
+            const connectionString = connectionInput.value.trim();
+            if (!connectionString) {
+                connectionStatus.textContent = 'Connection string cannot be empty.';
+                return;
+            }
+
+            connectionStatus.textContent = 'Testing connection...';
+            try {
+                const response = await fetch('/api/database/test-connection', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ connectionString })
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+
+                const result = await response.json();
+                if (result.success) {
+                    lastKnownConnection = connectionString;
+                    connectionStatus.textContent = 'Connection successful.';
+                } else {
+                    connectionStatus.textContent = 'Connection failed.';
+                }
+            } catch (error) {
+                connectionStatus.textContent = `Connection failed (${error.message})`;
+            }
+        });
+
+        chatForm.addEventListener('submit', async function (event) {
+            event.preventDefault();
+            const userMsg = chatInput.value.trim();
+            if (!userMsg) {
+                return;
+            }
+
+            appendMessage('user', userMsg);
+            chatInput.value = '';
+            setStatus('Sending request...');
+
+            const connectionString = connectionInput.value.trim();
+            const payload = {
+                message: userMsg,
+                connectionString: connectionString || undefined
+            };
+
+            try {
+                const response = await fetch('/api/chat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+
+                const data = await response.json();
+                appendBotResponse(data);
+                setStatus('Ready to chat with your database using the configured AI provider.');
+            } catch (error) {
+                console.error('Chat request failed', error);
+                appendMessage('bot', `Error: ${error.message}`);
+                setStatus('Request failed. Check API status and try again.');
+            }
+        });
+
+        function appendMessage(sender, text) {
+            const div = document.createElement('div');
+            div.className = 'message';
+            const label = sender === 'user' ? 'You' : 'Bot';
+            div.innerHTML = `<span class="${sender}">${label}:</span> ${text}`;
+            chatBox.appendChild(div);
+            chatBox.scrollTop = chatBox.scrollHeight;
+        }
+
+        function appendBotResponse(data) {
+            const reply = data && data.reply ? data.reply : 'No response.';
+            appendMessage('bot', reply);
+
+            if (data && data.sql) {
+                appendMessage('bot', `SQL:\n${data.sql}`);
+            }
+
+            if (!data || !Array.isArray(data.columns) || !Array.isArray(data.rows) || data.rows.length === 0) {
+                return;
+            }
+
+            const table = document.createElement('table');
+            table.className = 'result-table';
+
+            const thead = document.createElement('thead');
+            const headerRow = document.createElement('tr');
+            data.columns.forEach(column => {
+                const th = document.createElement('th');
+                th.textContent = column;
+                headerRow.appendChild(th);
+            });
+            thead.appendChild(headerRow);
+            table.appendChild(thead);
+
+            const tbody = document.createElement('tbody');
+            data.rows.forEach(row => {
+                const tr = document.createElement('tr');
+                row.forEach(cell => {
+                    const td = document.createElement('td');
+                    td.textContent = cell ?? '';
+                    tr.appendChild(td);
+                });
+                tbody.appendChild(tr);
+            });
+            table.appendChild(tbody);
+
+            const wrapper = document.createElement('div');
+            wrapper.className = 'message';
+            wrapper.innerHTML = '<span class="bot">Bot:</span>';
+            wrapper.appendChild(table);
+            chatBox.appendChild(wrapper);
+            chatBox.scrollTop = chatBox.scrollHeight;
+        }
+
+        function setStatus(message) {
+            status.textContent = message;
+        }
+    </script>
+</body>
+</html>

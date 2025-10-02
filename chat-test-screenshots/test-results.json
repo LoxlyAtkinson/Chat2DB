@@ -1,0 +1,18 @@
+{
+  "questions": [
+    {
+      "question": "show me all the tables in my database",
+      "responseReceived": true,
+      "responsePreview": "Skip to content\nDatabase Chat\n\nExplore • Connect • Analyse\n\nChat\nData Sources\nSettings\nINSIGHT WORKSPACE\n\nConnect databases. Ask questions. Ship insights faster.\n\nActive connection\n\nCurrent provider: Not configured\n\nShow sample\nReset\nDATABASE PROVIDER\n??? SQL Server\n?? PostgreSQL\n?? MySQL\n?? SQLite\n?? DBISAM\nCONNECTION STRING\nTest connection\n\nTIPS\n\nSave verified connection strings in settings so your team connects consistently.\nMask passwords before sharing with stakeholders or storing in versio"
+    }
+  ],
+  "screenshots": [
+    "C:\\Users\\loxly\\Desktop\\Projects\\Loxly - Personal Projects\\Chat2DB\\chat-test-screenshots\\01-chat-page-loaded.png",
+    "C:\\Users\\loxly\\Desktop\\Projects\\Loxly - Personal Projects\\Chat2DB\\chat-test-screenshots\\02-question-1-typed.png",
+    "C:\\Users\\loxly\\Desktop\\Projects\\Loxly - Personal Projects\\Chat2DB\\chat-test-screenshots\\03-question-1-submitted.png",
+    "C:\\Users\\loxly\\Desktop\\Projects\\Loxly - Personal Projects\\Chat2DB\\chat-test-screenshots\\04-question-1-response.png",
+    "C:\\Users\\loxly\\Desktop\\Projects\\Loxly - Personal Projects\\Chat2DB\\chat-test-screenshots\\ERROR-screenshot.png"
+  ],
+  "success": false,
+  "error": "page.waitForSelector: Timeout 10000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('input[placeholder*=\"Ask\"], input[placeholder*=\"question\"], textarea[placeholder*=\"Ask\"], textarea[placeholder*=\"question\"]') to be visible\u001b[22m\n"
+}

@@ -1,0 +1,1 @@
+Assistant🤖 AI service issue. Please ensure your AI provider (Ollama/OpenAI) is running and accessible.

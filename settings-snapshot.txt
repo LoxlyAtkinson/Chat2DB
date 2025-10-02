@@ -1,0 +1,76 @@
+### Page state
+- Page URL: http://host.docker.internal:5176/settings
+- Page Title: Database Chat App
+- Page Snapshot:
+```yaml
+- generic [ref=e3]:
+  - link "Skip to content" [ref=e4] [cursor=pointer]:
+    - /url: "#main"
+  - generic [ref=e5]:
+    - complementary "Primary navigation" [ref=e6]:
+      - generic [ref=e8]:
+        - heading "Database Chat" [level=1] [ref=e9]
+        - paragraph [ref=e10]: Explore • Connect • Analyse
+      - navigation [ref=e11]:
+        - link "Chat" [ref=e12] [cursor=pointer]:
+          - /url: /chat
+          - img [ref=e13]
+          - text: Chat
+        - link "Data Sources" [ref=e15] [cursor=pointer]:
+          - /url: /data-sources
+          - img [ref=e16]
+          - text: Data Sources
+        - link "Settings" [active] [ref=e20] [cursor=pointer]:
+          - /url: /settings
+          - img [ref=e21]
+          - text: Settings
+    - main [ref=e24]:
+      - generic [ref=e27]:
+        - heading "Insight workspace" [level=2] [ref=e28]
+        - paragraph [ref=e29]: Connect databases. Ask questions. Ship insights faster.
+      - generic [ref=e93]:
+        - generic [ref=e94]:
+          - heading "AI Provider Settings" [level=2] [ref=e95]
+          - paragraph [ref=e96]: Configure your AI providers for natural language to SQL conversion and query explanations.
+          - generic [ref=e97]:
+            - generic [ref=e98]: Default Provider
+            - generic [ref=e99]:
+              - button "Ollama" [ref=e100] [cursor=pointer]
+              - button "OpenAI" [ref=e101] [cursor=pointer]
+              - button "Azure" [ref=e102] [cursor=pointer]
+          - generic [ref=e104]:
+            - heading "Ollama Configuration" [level=3] [ref=e105]
+            - generic [ref=e106]:
+              - generic [ref=e107]:
+                - generic [ref=e108]: Base URL
+                - textbox "http://localhost:11434" [ref=e109]
+              - generic [ref=e110]:
+                - generic [ref=e111]: Model
+                - combobox [ref=e112]:
+                  - option "Llama 3.1 8B" [selected]
+                  - option "CodeLlama 13B"
+                  - option "SQLCoder"
+                  - option "Qwen2.5 7B"
+              - generic [ref=e113]:
+                - generic [ref=e114]:
+                  - generic [ref=e115]:
+                    - heading "Connection Status" [level=4] [ref=e116]
+                    - paragraph [ref=e117]: ✗ Disconnected
+                  - generic [ref=e118]:
+                    - button "Test Connection" [ref=e119] [cursor=pointer]
+                    - button "Start Ollama" [ref=e120] [cursor=pointer]
+                - paragraph [ref=e121]: Ollama service is not available. Click "Start Ollama" to activate it.
+          - button "Save Settings" [ref=e123] [cursor=pointer]
+        - generic [ref=e124]:
+          - heading "Database Settings" [level=2] [ref=e125]
+          - paragraph [ref=e126]: Configure database connections and DBISAM integration settings.
+          - generic [ref=e127]:
+            - generic [ref=e128]:
+              - heading "DBISAM Configuration" [level=3] [ref=e129]
+              - paragraph [ref=e130]: "DBISAM ODBC driver detected: Not installed"
+              - paragraph [ref=e131]: Install the DBISAM ODBC driver to enable full database connectivity with your IQRetail databases.
+            - generic [ref=e132]:
+              - heading "Data Source Discovery" [level=3] [ref=e133]
+              - paragraph [ref=e134]: "Last scan: D:\\IQRetail - 154 files discovered"
+              - paragraph [ref=e135]: "DBISAM databases found: 47 tables across multiple directories"
+```

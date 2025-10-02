@@ -1,0 +1,14 @@
+{
+  "page_load_time_ms": 3389,
+  "load_time_check": "PASS",
+  "navigation_elements_found": [],
+  "navigation_elements_expected": [
+    "Chat",
+    "Settings",
+    "Learning Mode",
+    "Data Sources"
+  ],
+  "test_result": "FAIL",
+  "error_message": "  Chat navigation should be visible\r\n  Expected: some item equal to \u0022Chat\u0022\r\n  But was:  \u003Cempty\u003E\r\n",
+  "stack_trace": "   at NUnit.Framework.Assert.ReportFailure(String message)\r\n   at NUnit.Framework.Assert.ReportFailure(ConstraintResult result, String message, Object[] args)\r\n   at NUnit.Framework.Assert.That[TActual](TActual actual, IResolveConstraint expression, String message, Object[] args)\r\n   at DatabaseChatApp.UiTests.BaselineE2ETests.Test1_ApplicationStartupAndHealth() in c:\\Users\\loxly\\Desktop\\Projects\\Loxly - Personal Projects\\Chat2DB\\tests\\DatabaseChatApp.UiTests\\BaselineE2ETests.cs:line 114"
+}

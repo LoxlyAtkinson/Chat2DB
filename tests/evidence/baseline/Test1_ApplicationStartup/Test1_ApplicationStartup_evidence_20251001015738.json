@@ -1,0 +1,6 @@
+{
+  "page_load_time_ms": 3587,
+  "test_result": "FAIL",
+  "error_message": "  Page should load within 3 seconds\r\n  Expected: less than 3000\r\n  But was:  3587\r\n",
+  "stack_trace": "   at NUnit.Framework.Assert.ReportFailure(String message)\r\n   at NUnit.Framework.Assert.ReportFailure(ConstraintResult result, String message, Object[] args)\r\n   at NUnit.Framework.Assert.That[TActual](TActual actual, IResolveConstraint expression, String message, Object[] args)\r\n   at DatabaseChatApp.UiTests.BaselineE2ETests.Test1_ApplicationStartupAndHealth() in c:\\Users\\loxly\\Desktop\\Projects\\Loxly - Personal Projects\\Chat2DB\\tests\\DatabaseChatApp.UiTests\\BaselineE2ETests.cs:line 87"
+}
